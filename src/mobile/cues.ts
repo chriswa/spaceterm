@@ -17,15 +17,12 @@
  * played by the app): `handsFreeReady`, three soft steps up, as the
  * microphone is held and listening after hands-free is turned on
  * (ready-cue.ts); `dictationStart`, two notes up, as its words begin to
- * be taken down; `dictationEnd`, two notes down, as they are sent; and
- * `conversationClosed`, three soft steps down, as the conversation window
- * runs out and "Control" is needed again; and `controlShutdown`, an octave
- * dropping into a long low note, for "Control, shutdown"; and `notWakeWord`,
- * a sad slide down from G5, as speech that needed "Control" turns out not to
- * start with it and is thrown away. While it decides whether such speech
- * starts with "Control", a beep repeats (`playPendingTone`). `dictationKept`,
- * a quick high sparkle — G6 C7 G6, up to a held D7 — follows `dictationEnd`
- * when the words began with "dictate": kept, not sent to Control — on the
+ * be taken down; and, as each utterance's words are transcribed, the cue for
+ * the mode the user is now in (Voice Operator's): `alwaysListening`, two notes
+ * down — no need to say "Control" next — or `splitAttention`, three soft steps
+ * down — "Control" is needed next. `dictationKept`, a quick high sparkle — G6
+ * C7 G6, up to a held D7 — follows the mode's cue when the words began with
+ * "dictate": kept, not sent to Control — on the
  * Mac's clipboard, or on the phone for its Action button to copy. It ends
  * unresolved on purpose: the Action button's sparkle answers it, from that
  * D7 through B6 home to C7 (the app's `dictationCopied`, NativeMicrophone.swift).
@@ -52,30 +49,26 @@ import { recordMobileEvent } from './mobile-events'
 import { echoNotes, playEchoTone } from '@/lib/thinking-cue'
 import { nativeCues, nativeSpeech } from './native-microphone'
 
-export type Cue = 'error' | 'nothingToSay' | 'handsFreeReady' | 'conversationClosed' | 'dictationStart' | 'dictationEnd' | 'controlShutdown' | 'notWakeWord' | 'heardUnattached' | 'dictationKept'
+export type Cue = 'error' | 'nothingToSay' | 'handsFreeReady' | 'splitAttention' | 'dictationStart' | 'alwaysListening' | 'heardUnattached' | 'dictationKept'
 
 /**
  * Hands-free's tones (`playHandsFreeCue`), beside its haptics: ready to
- * listen — three steps up, the conversation window's closing turned round;
- * words being taken down — two notes up; taken down and sent — two notes down; the
- * conversation window running out — three steps down; and "Control,
- * shutdown" — an octave down, held low, unlike any of them. Asked for in
- * October 2026, to be heard whatever Off / Read / Hear is set to and whatever the
- * Ring/Silent switch says.
+ * listen — three steps up, split attention's turned round; words being taken
+ * down — two notes up; taken down, always listening — two notes down; taken
+ * down, split attention — three steps down. Asked for in October 2026, to be
+ * heard whatever Off / Read / Hear is set to and whatever the Ring/Silent
+ * switch says.
  */
-export type HandsFreeCue = 'handsFreeReady' | 'dictationStart' | 'dictationEnd' | 'conversationClosed' | 'controlShutdown' | 'notWakeWord' | 'dictationKept'
+export type HandsFreeCue = 'handsFreeReady' | 'dictationStart' | 'alwaysListening' | 'splitAttention' | 'dictationKept'
 
 /** (frequency Hz, duration s) at natural speed; frequency 0 is a rest. */
 const SEGMENTS: Record<Cue, Array<[number, number]>> = {
   error: [[196, 0.20], [0, 0.07], [196, 0.30]],
   nothingToSay: [[784, 0.10], [0, 0.04], [523, 0.16]],
   handsFreeReady: [[440, 0.08], [0, 0.03], [659, 0.08], [0, 0.03], [880, 0.18]],
-  conversationClosed: [[880, 0.08], [0, 0.03], [659, 0.08], [0, 0.03], [440, 0.18]],
+  splitAttention: [[880, 0.08], [0, 0.03], [659, 0.08], [0, 0.03], [440, 0.18]],
   dictationStart: [[659, 0.08], [0, 0.03], [988, 0.12]],
-  dictationEnd: [[988, 0.08], [0, 0.03], [659, 0.12]],
-  controlShutdown: [[523, 0.10], [262, 0.36]],
-  // From the pending beep's G5, sliding sadly down a semitone at a time, then dropping to a long D5.
-  notWakeWord: [[784, 0.16], [740, 0.16], [698, 0.16], [587, 0.56]],
+  alwaysListening: [[988, 0.08], [0, 0.03], [659, 0.12]],
   // G5, C#6, A#5 A#5, D#5 — pause — G#5, D#6.
   // G6, C7, G6, D7, the last held and left hanging: a sparkle, an octave above anything else
   // here, that the Action button's `dictationCopied` (NativeMicrophone.swift) resolves to C7.
@@ -84,7 +77,7 @@ const SEGMENTS: Record<Cue, Array<[number, number]>> = {
 }
 
 /** Each cue's volume. Voice Operator plays at 0.35; the phone's are quieter, being heard in an ear. */
-const GAINS: Record<Cue, number> = { error: 0.3, nothingToSay: 0.2, handsFreeReady: 0.2, conversationClosed: 0.2, dictationStart: 0.2, dictationEnd: 0.2, controlShutdown: 0.2, notWakeWord: 0.2, heardUnattached: 0.2, dictationKept: 0.15 }
+const GAINS: Record<Cue, number> = { error: 0.3, nothingToSay: 0.2, handsFreeReady: 0.2, splitAttention: 0.2, dictationStart: 0.2, alwaysListening: 0.2, heardUnattached: 0.2, dictationKept: 0.15 }
 
 /** Replies are Hear here: this phone holds Control, unmuted. The only time it makes a sound of its own. */
 export function cuesAudible(): boolean {
@@ -255,49 +248,11 @@ export function playHandsFreeCue(cue: HandsFreeCue): void {
 }
 
 /**
- * Hands-free's tone while, outside the conversation window, it hears what may
- * be speech — perhaps only a cough — and has not yet decided whether it
- * starts with "Control": a soft medium-high beep (G5), repeating, until the
- * `dictationStart` chirp says the words are being taken down (from their
- * first syllable), or until they turn out to be nothing — or not to start
- * with "Control", which `notWakeWord` then says. In the window, where any
- * words will do, there is none. Asked for in October 2026.
- *
- * One beep and the rest after it, repeated: four a second. Seconds as played, not before `SPEEDUP`.
+ * What the app's one repeating tone is, as far as the page knows: Control's
+ * sonar, or nothing. A cue the app plays stops it, and so does a new engine
+ * (`epoch`, `nativeSpeech.engineEpoch`).
  */
-const PENDING_TONE: Array<[number, number]> = [[784, 0.09], [0, 0.16]]
-/** Quieter than a cue, being repeated. */
-const PENDING_GAIN = 0.12
-
-let pendingTone = false
-
-/**
- * What the app's one repeating tone is, as far as the page knows: hands-free's
- * pending beep, Control's sonar, or nothing. A cue the app plays stops it, and
- * so does a new engine (`epoch`, `nativeSpeech.engineEpoch`).
- */
-let repeating: { tone: 'pending' | 'sonar'; epoch: number } | null = null
-
-/**
- * Start hands-free's pending tone, or stop it.
- * Only the app plays it, through Control's voice player and only where
- * nothing played leaks into the microphone — so hands-free goes on hearing
- * the speech it is about. Nowhere else: the page's own sound would make
- * hands-free stand aside, deaf to the very words the tone is for. While
- * Control's voice plays the app does not start it, its one player being
- * busy, and Control's voice arriving stops it.
- */
-export function playPendingTone(on: boolean): void {
-  if (on === pendingTone) return
-  pendingTone = on
-  if (!on) {
-    nativeCues.stopRepeating()
-    repeating = null
-  } else if (nativeCues.canRepeat()) {
-    nativeCues.repeat('pending', PENDING_TONE, PENDING_GAIN)
-    repeating = { tone: 'pending', epoch: nativeSpeech.engineEpoch() }
-  }
-}
+let repeating: { tone: 'sonar'; epoch: number } | null = null
 
 /**
  * One tick of the sonar while Control thinks (thinking-cue.ts `ThinkingCue`,
@@ -306,16 +261,13 @@ export function playPendingTone(on: boolean): void {
  * screen lock and the Ring/Silent switch, and turned down by hands-free's
  * microphone, which under hands-free left the sonar unheard from October 12
  * 2026. The app's loop keeps the cue's time (`echoNotes`), so a tick only
- * starts it again where the page knows it stopped: a cue, the pending beep, a
- * new engine. Never over the pending beep, which has the one repeating tone
- * while hands-free decides about what may be speech; the sonar comes back on
- * the tick after it ends. Elsewhere the page plays it, on its one audio
+ * starts it again where the page knows it stopped: a cue, a new engine.
+ * Elsewhere the page plays it, on its one audio
  * context, which it wakes if it was suspended.
  *
  * Returns the function that silences it.
  */
 export function playThinkingSonar(): () => void {
-  if (pendingTone) return stopSonarLoop
   if (nativeCues.canRepeatNotes()) {
     const epoch = nativeSpeech.engineEpoch()
     if (repeating?.tone !== 'sonar' || repeating.epoch !== epoch) {

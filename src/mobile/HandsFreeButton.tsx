@@ -3,7 +3,6 @@ import { holdState, onHoldStateChange, setHoldMicrophone, type HoldState } from 
 import { nativeMicrophoneAvailable } from './native-microphone'
 import { endSilence, setHandsFree, useHandsFree, type AudioRoute } from './hands-free'
 import { Spark } from './Spark'
-import { conversationLeft } from './mic-button'
 import './HandsFreeButton.css'
 
 /** Whether the microphone is held open (held-microphone.ts), as it changes. */
@@ -82,7 +81,6 @@ export function HandsFreeButton({ chrome = 'phone-bar', unavailable }: { chrome?
   const handsFree = app || desktop
   const phase = useHandsFree((s) => s.phase)
   const conversation = useHandsFree((s) => s.conversation)
-  const secondsLeft = useHandsFree((s) => s.secondsLeft)
   const checking = useHandsFree((s) => s.checking)
   const deaf = useHandsFree((s) => s.phase === 'listening' && s.standingAside === 'speech')
   const route = useHandsFree((s) => s.route)
@@ -94,10 +92,6 @@ export function HandsFreeButton({ chrome = 'phone-bar', unavailable }: { chrome?
   const miniPeak = mini?.peak != null ? thresholdLine(mini.peak, BARS.mini) : null
   const clip = useId().replace(/:/g, '')
   const ending = phase === 'hearing' || phase === 'sending'
-  /** The conversation window's length: `secondsLeft` at its fullest, which it is when it opens. */
-  const fullest = useRef(0)
-  if (!conversation) fullest.current = 0
-  else if (secondsLeft !== null) fullest.current = Math.max(fullest.current, secondsLeft)
   const windowOpen = on && conversation && !ending
   const notListening = on && deaf
 
@@ -116,8 +110,8 @@ export function HandsFreeButton({ chrome = 'phone-bar', unavailable }: { chrome?
     ? `${hold === 'preparing' ? 'Getting the microphone ready'
       : notListening ? 'Hands-free: not listening while our voice plays out loud, so it does not hear itself'
       : checking && !ending ? 'Hands-free: heard something — checking whether it was for Control'
-      : windowOpen ? `Hands-free, in conversation with Control: just talk, no need to say "Control"${secondsLeft !== null ? ` — ${secondsLeft} seconds of quiet left` : ''}`
-      : handsFree ? 'Hands-free: always listening for "Control"' : 'Microphone held open'}${handsFree && route ? ` (${routeLabel(route, echoActive)})` : ''} — ${chrome === 'toolbar' ? 'click' : 'tap'} to stop`
+      : windowOpen ? 'Hands-free, always listening to Control: just talk, no need to say "Control"'
+      : handsFree ? 'Hands-free, split attention: say "Control" first, each time' : 'Microphone held open'}${handsFree && route ? ` (${routeLabel(route, echoActive)})` : ''} — ${chrome === 'toolbar' ? 'click' : 'tap'} to stop`
     : handsFree ? 'Hands-free: always listen for "Control"' : 'Hold the microphone open with AirPods')
   return (
     <button
@@ -137,10 +131,9 @@ export function HandsFreeButton({ chrome = 'phone-bar', unavailable }: { chrome?
       {/* Turned on, the microphone not held yet: a spark round the rim until it is. */}
       {hold === 'preparing' && <Spark />}
       {windowOpen && (
-        // The conversation window: no "Control" needed until this ring has drained.
+        // Always listening: no "Control" needed while this ring is round the button.
         <svg className="m-hands-free__ring" viewBox="0 0 42 42" aria-hidden="true">
-          <circle cx="21" cy="21" r="19.5" pathLength="100" strokeDasharray="100"
-            strokeDashoffset={100 * (1 - conversationLeft(secondsLeft, fullest.current))} />
+          <circle cx="21" cy="21" r="19.5" pathLength="100" strokeDasharray="100" strokeDashoffset={0} />
         </svg>
       )}
       {ending && (

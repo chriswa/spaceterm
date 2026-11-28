@@ -481,8 +481,8 @@ Every button in the bottom bar sinks and brightens the instant a finger lands
 (`press-feedback.ts`), before anything the press starts has happened, so a
 press that was taken is never mistaken for one that missed.
 
-It looks the same however the listening started — a tap, "Control", the
-conversation window, or a composer's dictation:
+It looks the same however the listening started — a tap, "Control", words
+said always listening, or a composer's dictation:
 
 | Look | Means |
 |---|---|
@@ -522,8 +522,8 @@ AirPods still switching profile. Two patterns only:
 | Haptic | Means |
 |---|---|
 | one tap | your words are being taken down: sound is arriving after a tap, or hands-free heard "Control" |
-| two taps | the recording is over and on its way |
-| three taps | hands-free's conversation window ran out; "Control" is needed again |
+| two taps | hands-free took your words down, and is always listening: no "Control" needed next (also any recording over and on its way) |
+| three taps | hands-free took your words down, in split attention: "Control" is needed next |
 
 Speech hands-free is still checking buzzes nothing — every cough would — and
 shows as the thick white ring. Haptics come from the app only (iOS gives a
@@ -555,9 +555,8 @@ them, so the Ring/Silent switch does not silence them (`playHandsFreeCue`):
 |---|---|
 | three soft steps up | hands-free is ready: Voice Operator is listening (its `ready` cue) |
 | two notes up | hands-free has begun taking your words down |
-| two notes down | they have been taken down and sent |
-| three soft steps down | Control's attention is no longer engaged — it lapsed, or you said "stop listening" or "stop talking"; "Control" is needed again |
-| an octave down, held low | "Let me turn this off" (or "Control, shutdown"): Control is away until you say "Control" again |
+| two notes down | your words are taken down, and hands-free is always listening: no "Control" needed next |
+| three soft steps down | your words are taken down, and hands-free is in split attention: "Control" is needed next — after every utterance there, and as "stop listening" or a quiet phrase moves you there |
 | a high sparkle, rising to a note left hanging | "dictate …": the words were kept, not sent to Control — on the Mac's clipboard, or on the phone for the Action button |
 | the same sparkle, answering it home | the Action button took the last "dictate …" for the clipboard (played by the app, `dictationCopied`) |
 
@@ -581,13 +580,13 @@ off the front, and the rest goes to Control, which comes to this phone.
 **Voice Operator runs hands-free**, on the Mac (its `DESIGN.md`, "Hands-free",
 and `docs/hands-free-plan.md` for why it moved there). Everything that
 listens and decides happens there: the speech detector (Silero VAD), whether
-speech began with "control" (Apple's on-device model, never Wispr), the
-conversation window, when you have finished (turn-1-mini, a streaming
+speech began with "control" (Apple's on-device model, never Wispr), your
+attention and the phrases that move it, when you have finished (turn-1-mini, a streaming
 end-of-turn model: half a second after its score first reaches its threshold
 in a pause, unless you speak again; failing that, a silence timeout of three
 seconds, growing to four at most in a long dictation), the transcription with
-your provider, and "let me turn this off".
-Spaceterm is its client (`hands-free.ts`):
+your provider, and the cue after each utterance. Spaceterm is one of its
+consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
 
 - **In the app**, Voice Operator's iOS SDK owns the microphone and Control's
   voice (`NativeMicrophone.swift` is now a thin bridge to it) and streams the
@@ -601,15 +600,15 @@ Spaceterm is its client (`hands-free.ts`):
 - **Control hears it from the server**, which reads every message from Voice
   Operator before any page does, the phone's and the Mac's alike: it gives
   Control your words, "Control" taken off, moving Control to the device you
-  said them on, and stops Control when you cut it off. Pages only show
+  said them on, quiets it on a quiet phrase, and stops Control when you cut it off. Pages only show
   hands-free and play its sounds, so your words reach Control once however
   many windows are open. The server registers "control" with Voice Operator
   only while a phone or desktop client is connected.
 - **What it shows** comes from Voice Operator's messages, animated here, and
   all of it on the hands-free button, the same on the phone and the Mac
   (the microphone button only turns orange while your words are taken
-  down): a thick dark ring while speech is checked for "Control"; the
-  conversation window as an orange ring, draining as its quiet runs out; and
+  down): a thick dark ring while speech is checked for "Control"; an orange
+  ring round it while hands-free is always listening; and
   while a dictation runs, the button's two halves — **left, yellow**,
   turn-1-mini, which ends the dictation: its latest
   answer, a **red line** at its threshold (0.5 for now; Voice Operator sends it), and a dark tick at its highest
@@ -631,48 +630,38 @@ Spaceterm is its client (`hands-free.ts`):
   **teal** speaker sounding waves, and only "Control" cuts in.
 - **Its cues** are Voice Operator's to call and this device's to play: three
   soft steps up as it is ready, two notes up as your words begin to be taken
-  down and two down as they are sent, the sad tune (`notWakeWord`) — the
-  alarm — for speech that did not start with "Control" while attention has
-  lapsed, three steps down as attention stops being engaged,
-  an octave down for "let me turn this off", and the soft repeating beep
-  while it decides whether you said "Control" (`pending`).
-- **Control's attention** — whether you need to say "Control" first — is
-  the server's to keep (`src/server/hands-free-attention.ts`), and Voice
-  Operator listens the way it is told (its DESIGN.md, "Attention"). Three
-  states:
-  - **Engaged**, the conversation window: anything you say is taken down
-    without "Control" — your first word kept, a cough or filler ignored —
-    including cutting Control off mid-reply. Hands-free coming on engages
-    it, and so does every time you speak to Control. It holds while anyone
-    is speaking, Control's voice included, and lapses once nobody has for
-    15 s (Voice Operator's Hands-Free Listening Timeout).
-  - **Lapsed**: Control let it go, and you may not know, so speech without
-    "Control" gets the alarm, three times; then it is dismissed.
-  - **Dismissed**: you ended it, and know, so speech without "Control" gets
-    nothing at all — not even the deciding beep — and you can talk to people
-    in the room. **"Stop listening"** (or "Control, stop listening") dismisses
-    it, and Control gets no words; its replies stay as they were.
+  down, and — the moment they are transcribed — the cue for the mode you are
+  now in: two notes down always listening, three steps down in split attention.
+- **Your attention** — whether you need to say "Control" first — is Voice
+  Operator's to keep (its DESIGN.md, "Attention"), the same on every device.
+  Two modes:
+  - **Always listening**: anything you say goes to Control without
+    "Control" — a cough or filler ignored — including cutting Control off
+    mid-reply. Hands-free starts here. **"Control, always listening"** (or
+    "always listen", or **"sidebar"**) comes back to it.
+  - **Split attention**: only what starts with "Control" goes to Control,
+    and the next thing needs "Control" again; everything else is ignored,
+    silently, so you can talk to people in the room. **"Stop listening"**
+    (with or without "Control") goes here, and Control gets no words; its
+    replies stay as they were.
 
-  Leaving engaged plays three steps down, whichever way it went.
-- **"Stop talking"** — or "stop conversation", or "end conversation", with or
-  without "Control" first — dismisses attention as "stop listening" does, and
-  also turns Control's replies Off at once (from Hear, Read or Off), cutting
-  its voice off with anything queued, so no reply or agent news is spoken.
-  Hands-free stays on. Should a dictation already under way reach the server
-  without "Control" all the same, it is dropped (`receptionist-words.ts`).
-  The next "Control, …" is heard, and brings Control back to that device on
-  Hear, attention engaged.
-- **Speaking to Control hands-free answers aloud**: words heard hands-free
-  bring Control to that device on Hear, unmuting it there if it was on Read.
-  A message sent from the microphone button or typed leaves Read as it was.
+  Nothing moves between them by itself: there is no timeout, no alarm and no
+  deciding beep.
+- **Quiet phrases** — "stop talking", "stop (the) conversation", "end (the)
+  conversation", "shutdown", "let me turn this off", "let me turn this thing
+  off", with or without "Control" first, in either mode — are for when
+  someone near you needs you: Control's voice is cut off with anything
+  queued, its replies go Off at once, and you are in split attention.
+  Hands-free stays on (only the phone's button turns it off). Typed to
+  Control, or sent from the microphone button, they do the same
+  (`src/shared/control-shutdown.ts`). The next "Control, …" brings Control
+  back to that device, its replies as that device had them — Hear, or Read.
+- **Speaking to Control hands-free** brings Control to that device, its
+  replies as the device has them: on Read it stays Read.
 - **Interrupting Control.** Anyone speaking over Control's voice turns it
   down at once; once Voice Operator says it was for Control, it is cut off
   (`cut-in`), counted to when you began talking. If nothing is caught after
   "Control", Control says it had not finished and carries on.
-- **"Let me turn this off"** — or "Control, shutdown" — turns hands-free off
-  by voice, for when someone in the room needs you: Voice Operator ends the
-  session (the button goes off, and on the phone the hold with it) and the
-  server takes the words as Off (`src/shared/control-shutdown.ts`).
 - **Voice Operator restarting** leaves hands-free on, getting ready (the
   spark), and it starts again by itself once Voice Operator is back.
 - **So does a Spaceterm restart**: whether hands-free was on is remembered
@@ -689,13 +678,13 @@ Spaceterm is its client (`hands-free.ts`):
 
 ### "Dictate …": words for the clipboard, not for Control
 
-Words that start with "dictate" — said where any words reach Control, in the
-conversation window or after "Control" ("Control, dictate see you at six") —
+Words that start with "dictate" — said where any words reach Control, always
+listening or after "Control" ("Control, dictate see you at six") —
 go nowhere near Control: the server keeps the rest on the device they were
 said on (`routeHandsFreeWords`, `dictatedText` in
 `src/server/receptionist-words.ts`; `dictation-kept`), and a sparkle says so.
-"Dictate" is no wake word: Voice Operator knows nothing of it, so with
-attention lapsed a bare "dictate …" is only speech without "Control".
+"Dictate" is no wake word: Voice Operator knows nothing of it, so in split
+attention a bare "dictate …" is only speech without "Control".
 
 - **On the Mac** the first window puts them on the clipboard (Electron's,
   which needs no focus).
@@ -736,7 +725,7 @@ the page holds no microphone. What differs:
   until it ends.
 - **Every window shows it, one plays it**: with a second client open, both
   hands-free buttons follow Voice Operator, but only one window plays its
-  cues and the deciding beep.
+  cues.
 - **No haptics**: the cues play in the page.
 
 ## Notifications
@@ -876,7 +865,7 @@ While a dictation is sending your voice to be transcribed, an orange **MIC**
 sits above the Dynamic Island (`MicIndicator.tsx`); it pulses while the words
 are waited for. While the microphone is merely held open for hands-free, the
 same place shows “let me turn this off” in cyan, a reminder of the phrase
-that sends Control away; MIC replaces it whenever it shows. It uses only the strip above the island — iOS widens the island for Now
+that quiets Control; MIC replaces it whenever it shows. It uses only the strip above the island — iOS widens the island for Now
 Playing and the like, and a page cannot see that — so the island's top (an
 iPhone 17's) is the one measurement, in `mobile.css`.
 

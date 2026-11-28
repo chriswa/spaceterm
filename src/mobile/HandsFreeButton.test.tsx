@@ -50,7 +50,7 @@ describe('the hands-free button on the Mac', () => {
     const button = screen.getByRole('button', { name: /always listen/ })
     fireEvent.click(button)
     const state = (extra: Record<string, unknown>) => act(() => bridge.emit.handsFreeMacEvent(
-      { type: 'state', phase: 'listening', conversation: false, closesAt: null, checking: false, pending: false, ...extra }))
+      { type: 'state', phase: 'listening', conversation: false, checking: false, focus: null, ...extra }))
     state({ standingAside: 'speech' })
     expect(button.classList).toContain('m-hands-free--deaf')
     expect(button.querySelector('.m-hands-free__strike')).not.toBeNull()
@@ -63,7 +63,7 @@ describe('the hands-free button on the Mac', () => {
     state({ standingAside: null })
     expect(button.classList).not.toContain('m-hands-free--deaf')
     expect(button.querySelector('.m-hands-free__strike')).toBeNull()
-    expect(button.getAttribute('aria-label')).toMatch(/always listening for "Control"/)
+    expect(button.getAttribute('aria-label')).toMatch(/split attention: say "Control" first/)
   })
 
   it('wears a badge saying where the sound goes, and whether the echo experiment listens through it', () => {

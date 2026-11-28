@@ -48,32 +48,8 @@ describe('a cue asked for as the app\'s microphone stops', () => {
 
   it('plays at once on a microphone that is not stopping', async () => {
     const { cues, posted } = await app()
-    cues.playHandsFreeCue('dictationEnd')
-    expect(posted.filter((m) => m.action === 'cue').map((m) => m.name)).toEqual(['dictationEnd'])
-  })
-})
-
-describe('hands-free\'s pending tone', () => {
-  const pending = (posted: Array<{ action: string; on?: boolean }>) =>
-    posted.filter((m) => m.action === 'pending-tone').map((m) => (m.on ? 'on' : 'off'))
-
-  it('is repeated by the app where nothing it plays reaches the microphone, and stopped by it', async () => {
-    const { cues, posted, report } = await app()
-    report({ running: true, cues: true, speech: true, voiceProcessing: true, pendingTone: true })
-    cues.playPendingTone(true)
-    cues.playPendingTone(true)
-    cues.playPendingTone(false)
-    expect(pending(posted as never)).toEqual(['on', 'off'])
-  })
-
-  it('is not played on the speaker without echo cancellation, nor by an app too old to repeat it', async () => {
-    const { cues, posted, report } = await app()
-    report({ running: true, cues: true, speech: true, voiceProcessing: false, pendingTone: true })
-    cues.playPendingTone(true)
-    cues.playPendingTone(false)
-    report({ running: true, cues: true, speech: true, voiceProcessing: true })
-    cues.playPendingTone(true)
-    expect(pending(posted as never).filter((t) => t !== 'off')).toEqual([])
+    cues.playHandsFreeCue('alwaysListening')
+    expect(posted.filter((m) => m.action === 'cue').map((m) => m.name)).toEqual(['alwaysListening'])
   })
 })
 
@@ -102,22 +78,11 @@ describe('the thinking sonar', () => {
     expect(repeats(posted)).toEqual(['sonar', 'off'])
   })
 
-  it('gives way to the pending beep, and comes back on the tick after it ends', async () => {
-    const { cues, posted, report } = await app()
-    report(repeatingApp)
-    cues.playThinkingSonar()
-    cues.playPendingTone(true)
-    cues.playThinkingSonar()
-    cues.playPendingTone(false)
-    cues.playThinkingSonar()
-    expect(repeats(posted)).toEqual(['sonar', 'pending', 'off', 'sonar'])
-  })
-
   it('starts again after a cue the app played stopped it', async () => {
     const { cues, posted, report } = await app()
     report(repeatingApp)
     cues.playThinkingSonar()
-    cues.playHandsFreeCue('dictationEnd')
+    cues.playHandsFreeCue('alwaysListening')
     cues.playThinkingSonar()
     expect(repeats(posted)).toEqual(['sonar', 'sonar'])
   })

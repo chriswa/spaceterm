@@ -1,5 +1,5 @@
 import { describe, it, expect } from 'vitest'
-import { conversationLeft, micLook, type MicInputs } from './mic-button'
+import { micLook, type MicInputs } from './mic-button'
 
 const QUIET: MicInputs = {
   error: false, own: 'idle', composer: 'idle', capturing: false, transcribing: false,
@@ -39,14 +39,5 @@ describe('what the microphone looks like', () => {
   it('lets hearing outrank waiting, and an error outrank everything', () => {
     expect(micLook({ ...QUIET, capturing: true, transcribing: true })).toBe('hearing')
     expect(micLook({ ...QUIET, error: true, capturing: true })).toBe('error')
-  })
-})
-
-describe('the conversation window’s ring', () => {
-  it('drains from full to empty over the window, whatever length it was tuned to', () => {
-    expect(conversationLeft(15, 15)).toBe(1)
-    expect(conversationLeft(5, 10)).toBe(0.5)
-    expect(conversationLeft(0, 15)).toBe(0)
-    expect(conversationLeft(null, 15)).toBe(0)
   })
 })

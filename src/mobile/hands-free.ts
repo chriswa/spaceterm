@@ -1,6 +1,6 @@
 import { create } from 'zustand'
 import type { HandsFreeApi } from '../shared/api'
-import { playCue, playHandsFreeCue, playPendingTone, type Cue, type HandsFreeCue } from './cues'
+import { playCue, playHandsFreeCue, type Cue, type HandsFreeCue } from './cues'
 import { noteUserInterrupted } from './control-tones'
 import { nativeHandsFree, nativeHaptic, type HapticPattern } from './native-microphone'
 import { recordMobileEvent } from './mobile-events'
@@ -12,23 +12,24 @@ import { keepNativeDictation } from './native-dictation'
  *
  * Voice Operator runs it (its DESIGN.md, "Hands-free"). Everything that
  * listens and decides happens there, on the Mac: the speech detector, whether
- * speech began with "control", the conversation window after it, when the
- * speaker has finished (turn-1-mini, and a silence timeout that grows a little
- * with how long they have been talking), the transcription, and "let me turn this off". On
+ * speech began with "control", the user's attention — always listening to
+ * Control, or split attention, where only words that start with "Control"
+ * count — and the phrases that move it, when the speaker has finished
+ * (turn-1-mini, and a silence timeout that grows a little with how long they
+ * have been talking), the transcription, and the quiet phrases. On
  * the Mac it listens to the Mac's microphone; on the phone, Voice Operator's
  * SDK in the iPhone app streams the app's microphone to it, the page carrying
  * its lines through the server. What is left here is being its client:
  *
  * - switching it on and off (`HandsFreeLink`): the Mac's through the server,
  *   the phone's with its hold (hands-free-mode.ts);
- * - showing what it is doing: the phase (the microphone button's orange), the
- *   conversation window and its countdown, the turn model's answers and the
+ * - showing what it is doing: the phase (the microphone button's orange),
+ *   whether it is always listening, the turn model's answers and the
  *   quiet that may end a dictation, and when it is not listening because our
  *   own voice is playing (HandsFreeButton.tsx), all from Voice Operator's
  *   messages, animated here between its data points;
- * - its cues and haptics, as this device plays them, and the "deciding" beep
- *   while it says speech is undecided — on the Mac, in the one window the
- *   server says plays them.
+ * - its cues and haptics, as this device plays them — on the Mac, in the one
+ *   window the server says plays them.
  *
  * Control is not this module's: the server reads Voice Operator's messages
  * before they get here, gives Control the words it hands back, and stops
@@ -68,17 +69,16 @@ export type AudioRoute = 'ear' | 'open' | 'unsure'
 export type EchoExperiment = 'off' | 'standby' | 'active'
 
 /**
- * `on`: hands-free is wanted on this device. `conversation`: the window after
- * "Control" in which anything said starts a dictation without it.
- * `secondsLeft`: how long it has left, whole seconds, rounded up — full while
- * anyone is speaking, since that holds it. `checking`: speech was heard and is
+ * `on`: hands-free is wanted on this device. `conversation`: always listening
+ * to Control — anything said starts a dictation without "Control"; false in
+ * split attention. `checking`: speech was heard and is
  * being checked. `mini`: the turn model's latest answer in this dictation;
  * kept while what was said is sent, so what ended it can be seen.
  * `standingAside`: not listening to the microphone, and why; null while it is.
  * `route` and `echoExperiment`: Voice Operator's `setup`, for the button's badge.
  */
-export const useHandsFree = create<{ on: boolean; phase: HandsFreePhase; conversation: boolean; secondsLeft: number | null; checking: boolean; mini: MiniAnswer | null; standingAside: StandingAside | null; route: AudioRoute | null; echoExperiment: EchoExperiment }>(
-  () => ({ on: false, phase: 'off', conversation: false, secondsLeft: null, checking: false, mini: null, standingAside: null, route: null, echoExperiment: 'off' }),
+export const useHandsFree = create<{ on: boolean; phase: HandsFreePhase; conversation: boolean; checking: boolean; mini: MiniAnswer | null; standingAside: StandingAside | null; route: AudioRoute | null; echoExperiment: EchoExperiment }>(
+  () => ({ on: false, phase: 'off', conversation: false, checking: false, mini: null, standingAside: null, route: null, echoExperiment: 'off' }),
 )
 
 const STANDING_ASIDE: readonly StandingAside[] = ['speech', 'sound', 'dictation']
@@ -126,14 +126,10 @@ export interface HandsFreeDeps {
   log(message: string): void
   handsFreeCue(cue: HandsFreeCue): void
   playCue(cue: Cue): void
-  pendingTone(on: boolean): void
   haptic(pattern: HapticPattern): void
   /** The user cut Control off (the server has stopped it): its going quiet is no failure. */
   noteCutIn(): void
   record(kind: string, detail?: Record<string, unknown>): void
-  now(): number
-  /** Run `fn` every `ms` until the returned function is called. */
-  every(ms: number, fn: () => void): () => void
 }
 
 export const realHandsFreeDeps = (link: HandsFreeLink): HandsFreeDeps => ({
@@ -141,31 +137,20 @@ export const realHandsFreeDeps = (link: HandsFreeLink): HandsFreeDeps => ({
   log: (message) => window.api?.log(`[hands-free] ${message}`),
   handsFreeCue: playHandsFreeCue,
   playCue,
-  pendingTone: playPendingTone,
   haptic: nativeHaptic,
   noteCutIn: () => noteUserInterrupted(),
   record: (kind, detail) => recordMobileEvent(kind, detail),
-  now: () => Date.now(),
-  every: (ms, fn) => {
-    const timer = setInterval(fn, ms)
-    return () => clearInterval(timer)
-  },
 })
 
 /** Voice Operator's cue names, as this device's tones. */
 const CUES: Record<string, HandsFreeCue> = {
   ready: 'handsFreeReady',
   dictationStart: 'dictationStart',
-  dictationEnd: 'dictationEnd',
-  notWakeWord: 'notWakeWord',
-  conversationClosed: 'conversationClosed',
-  shutdown: 'controlShutdown',
+  alwaysListening: 'alwaysListening',
+  splitAttention: 'splitAttention',
 }
 
 const HAPTICS = new Set<string>(['tap', 'double', 'triple'])
-
-/** The window's length, for the countdown while it is held open. */
-const CONVERSATION_SECONDS = 15
 
 /** Turn hands-free on or off on this device: set by `installHandsFree`. */
 let setOn: (on: boolean) => void = () => {}
@@ -180,20 +165,6 @@ export function setHandsFree(on: boolean): void {
  */
 export function installHandsFree(deps: HandsFreeDeps): () => void {
   const { log, record } = deps
-  let pending = false
-  let closesAt: number | null = null
-  const setPending = (on: boolean) => {
-    if (on === pending) return
-    pending = on
-    deps.pendingTone(on)
-  }
-  const tickSeconds = () => {
-    const { conversation, secondsLeft } = useHandsFree.getState()
-    const left = !conversation ? null : closesAt === null ? CONVERSATION_SECONDS
-      : Math.max(0, Math.ceil((closesAt - deps.now()) / 1000))
-    if (left !== secondsLeft) useHandsFree.setState({ secondsLeft: left })
-  }
-  const stopTicking = deps.every(250, tickSeconds)
 
   const offEvents = deps.link.onEvent((event, audio) => {
     switch (event.type) {
@@ -207,22 +178,19 @@ export function installHandsFree(deps: HandsFreeDeps): () => void {
         const why = String(event.why ?? 'off')
         log(`off (${why}${typeof event.by === 'string' ? ` by ${event.by}` : ''})`)
         record('hands-free-session', { on: false, why })
-        setPending(false)
         quiet = { since: null, patienceMs: null }
-        closesAt = null
-        useHandsFree.setState({ phase: 'off', conversation: false, secondsLeft: null, checking: false, mini: null, standingAside: null })
+        useHandsFree.setState({ phase: 'off', conversation: false, checking: false, mini: null, standingAside: null })
         // Voice Operator restarting, or its connection gone: still on, waiting
         // ("getting ready") — it is started again as soon as Voice Operator is back.
         if (why === 'restarting' || why === 'disconnected') break
-        // Ended from the other side — "let me turn this off", turned on on another
-        // device, lost, incognito, or `taken`: another client (Claude Code's voice
-        // mode) took the Mac's microphone — off here too, so the button does not
+        // Ended from the other side — turned on on another device, lost, or
+        // `taken`: another client took the Mac's microphone — off here too, so the button does not
         // say it is listening when nothing is. Turning it on again takes it back.
         if (why !== 'off' && useHandsFree.getState().on) {
           useHandsFree.setState({ on: false })
           deps.link.stop()
-          // Said by voice, it has its own cue already; on another device, or taken, is the user's doing.
-          if (audio && why !== 'shutdown' && why !== 'replaced' && why !== 'taken') deps.playCue('error')
+          // On another device, or taken, is the user's doing.
+          if (audio && why !== 'replaced' && why !== 'taken') deps.playCue('error')
         }
         break
       }
@@ -230,7 +198,6 @@ export function installHandsFree(deps: HandsFreeDeps): () => void {
         const phase = (['off', 'listening', 'hearing', 'sending'] as const).find((p) => p === event.phase) ?? 'off'
         const was = useHandsFree.getState().phase
         if (was !== phase) record('hands-free-phase', { from: was, to: phase })
-        closesAt = typeof event.closesAt === 'number' ? event.closesAt : null
         // Hearing again starts a dictation afresh: the last one's answers are not this one's.
         const fresh = phase === 'hearing' && was !== 'hearing'
         if (fresh || phase === 'listening' || phase === 'off') quiet = { since: null, patienceMs: null }
@@ -241,8 +208,6 @@ export function installHandsFree(deps: HandsFreeDeps): () => void {
           standingAside: STANDING_ASIDE.find((why) => why === event.standingAside) ?? null,
           ...(phase === 'listening' || phase === 'off' || fresh ? { mini: null } : {}),
         })
-        tickSeconds()
-        if (audio) setPending(event.pending === true)
         break
       }
       case 'gauge': {
@@ -262,8 +227,6 @@ export function installHandsFree(deps: HandsFreeDeps): () => void {
       case 'cue': {
         if (!audio) break
         const name = String(event.name)
-        // Decided: the deciding beep ends before the cue, as the cue says what was decided.
-        if (name !== 'ready') setPending(false)
         if (name === 'error') deps.playCue('error')
         else if (CUES[name]) deps.handsFreeCue(CUES[name])
         if (typeof event.haptic === 'string' && HAPTICS.has(event.haptic)) deps.haptic(event.haptic as HapticPattern)
@@ -312,11 +275,9 @@ export function installHandsFree(deps: HandsFreeDeps): () => void {
   return () => {
     offEvents()
     offKept()
-    stopTicking()
-    setPending(false)
     setOn = () => {}
     if (useHandsFree.getState().on) deps.link.stop()
-    useHandsFree.setState({ on: false, phase: 'off', conversation: false, secondsLeft: null, checking: false, mini: null, standingAside: null, route: null, echoExperiment: 'off' })
+    useHandsFree.setState({ on: false, phase: 'off', conversation: false, checking: false, mini: null, standingAside: null, route: null, echoExperiment: 'off' })
   }
 }
 

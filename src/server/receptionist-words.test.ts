@@ -2,54 +2,40 @@ import { describe, expect, it } from 'vitest'
 import { dictatedText, routeHandsFreeWords, routeWords } from './receptionist-words'
 
 describe('routeWords', () => {
-  it('takes the fixed phrases without the model, and gives it everything else', () => {
+  it('takes the quiet phrases without the model, and gives it everything else', () => {
     expect(routeWords('')).toBe('nothing')
-    expect(routeWords('Let me turn this off.')).toBe('away')
-    expect(routeWords('Control, shutdown.')).toBe('away')
-    for (const text of ['Stop talking.', 'Stop conversation.', 'End conversation.']) expect(routeWords(text), text).toBe('stop-talking')
+    for (const text of ['Let me turn this off.', 'Let me turn this thing off', 'Control, shutdown.', 'Stop talking.', 'Stop conversation.', 'End conversation.']) {
+      expect(routeWords(text), text).toBe('quiet')
+    }
     expect(routeWords('What is Kevin doing?')).toBe('hear')
+    expect(routeWords('Stop listening.')).toBe('hear')
   })
 })
 
 describe('routeHandsFreeWords', () => {
-  it('hears words in the conversation window, without "Control", as usual', () => {
-    expect(routeHandsFreeWords({ text: 'And the tests?', triggered: false }, false)).toBe('hear')
-    expect(routeHandsFreeWords({ text: 'Stop talking.', triggered: false }, false)).toBe('stop-talking')
+  it('goes by the command Voice Operator made of the words, not the words', () => {
+    expect(routeHandsFreeWords({ text: 'stop talking', command: 'quiet' })).toBe('quiet')
+    expect(routeHandsFreeWords({ text: 'always listening', command: 'always-listening' })).toBe('attention')
+    expect(routeHandsFreeWords({ text: 'Stop listening.', command: 'stop-listening' })).toBe('attention')
+    expect(routeHandsFreeWords({ text: 'Stop talking.' })).toBe('hear')
   })
 
-  it('once told to stop talking, ignores whatever is said without "Control", whatever it is', () => {
-    for (const text of ['And the tests?', 'Stop talking.', 'Let me turn this off.', '']) {
-      expect(routeHandsFreeWords({ text, triggered: false }, true), text).toBe('overheard')
-    }
-  })
-
-  it('once told to stop talking, hears "Control" again', () => {
-    expect(routeHandsFreeWords({ text: 'what is Kevin doing?', triggered: true }, true)).toBe('hear')
-    expect(routeHandsFreeWords({ text: '', triggered: true }, true)).toBe('nothing')
-    expect(routeHandsFreeWords({ text: 'stop talking', triggered: true }, true)).toBe('stop-talking')
-  })
-})
-
-describe('stop listening', () => {
-  it('dismisses attention when said hands-free, with or without "Control", and only on its own', () => {
-    expect(routeHandsFreeWords({ text: 'Stop listening.', triggered: false }, false)).toBe('stop-listening')
-    expect(routeHandsFreeWords({ text: 'stop listening', triggered: true }, false)).toBe('stop-listening')
-    expect(routeHandsFreeWords({ text: 'Stop listening to Kevin.', triggered: false }, false)).toBe('hear')
+  it('hears words, and nothing in nothing', () => {
+    expect(routeHandsFreeWords({ text: 'And the tests?' })).toBe('hear')
+    expect(routeHandsFreeWords({ text: '' })).toBe('nothing')
   })
 })
 
 describe('dictate', () => {
-  it('keeps what follows "dictate" for the device, with or without "Control", but not once told to stop talking', () => {
-    expect(routeHandsFreeWords({ text: 'Dictate, haha, that sounds great.', triggered: false }, false)).toBe('dictate')
-    expect(routeHandsFreeWords({ text: 'dictate see you at six', triggered: true }, false)).toBe('dictate')
-    expect(routeHandsFreeWords({ text: 'Dictate stop listening.', triggered: false }, false)).toBe('dictate')
-    expect(routeHandsFreeWords({ text: 'Dictate, haha.', triggered: false }, true)).toBe('overheard')
-    expect(routeHandsFreeWords({ text: 'Dictate, haha.', triggered: true }, true)).toBe('dictate')
+  it('keeps what follows "dictate" for the device', () => {
+    expect(routeHandsFreeWords({ text: 'Dictate, haha, that sounds great.' })).toBe('dictate')
+    expect(routeHandsFreeWords({ text: 'dictate see you at six' })).toBe('dictate')
+    expect(routeHandsFreeWords({ text: 'Dictate stop listening.' })).toBe('dictate')
   })
 
   it('only as the first word', () => {
-    expect(routeHandsFreeWords({ text: 'Can you dictate a note?', triggered: false }, false)).toBe('hear')
-    expect(routeHandsFreeWords({ text: 'Dictation is broken.', triggered: false }, false)).toBe('hear')
+    expect(routeHandsFreeWords({ text: 'Can you dictate a note?' })).toBe('hear')
+    expect(routeHandsFreeWords({ text: 'Dictation is broken.' })).toBe('hear')
     expect(routeWords('Dictate, haha.')).toBe('hear')
   })
 

@@ -35,7 +35,7 @@ describe('hands-free on the Mac', () => {
 
   it('follows what Voice Operator says about the Mac, and leaves its words to the server', () => {
     setHandsFree(true)
-    bridge.emit.handsFreeMacEvent({ type: 'state', phase: 'listening', conversation: true, closesAt: null, checking: false, pending: false })
+    bridge.emit.handsFreeMacEvent({ type: 'state', phase: 'listening', conversation: true, checking: false, focus: 'spaceterm' })
     expect(useHandsFree.getState()).toMatchObject({ on: true, phase: 'listening', conversation: true })
     const before = bridge.calls.length
     bridge.emit.handsFreeMacEvent({ type: 'transcript', text: 'Control, run the tests.', trigger: 'control', interrupted: false, reason: 'finished', shutdown: false })

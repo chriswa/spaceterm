@@ -1,14 +1,14 @@
 import * as net from 'net'
 import { cleanHandsFreeText } from '../shared/hands-free-words'
-import type { AttentionMessage } from './hands-free-attention'
 
 /**
- * Hands-free mode, as Voice Operator now provides it: Spaceterm is a client
- * that registers its trigger word, "control", and turns hands-free on and off.
- * Everything that listens and decides — the speech detector, the trigger-word
- * check, the conversation window, the end-of-turn model, the transcription — runs in
- * Voice Operator (its DESIGN.md, "Hands-free"). This is the server's half of
- * being its client:
+ * Hands-free mode, as Voice Operator now provides it: Spaceterm is a consumer
+ * that registers its trigger word, "control", with its aliases, and turns
+ * hands-free on and off. Everything that listens and decides — the speech
+ * detector, the trigger-word check, the user's attention (always listening or
+ * split attention) and the phrases that change it, the end-of-turn model, the
+ * transcription, the cue after each utterance — runs in Voice Operator (its
+ * DESIGN.md, "Hands-free"). This is the server's half of being its consumer:
  *
  * - The **control connection**: held open to Voice Operator's hands-free
  *   socket while it runs, saying `hello` with the trigger word. Registration
@@ -24,14 +24,20 @@ import type { AttentionMessage } from './hands-free-attention'
  *
  * Either way the server reads what Voice Operator says before any client
  * does, and acts on it itself, once (`handsFreeAction`): the words go to
- * Control, and a cut-in stops Control. Clients only show it and play its
- * sounds, so no number of open windows can say anything twice.
+ * Control, a quiet phrase quiets it, and a cut-in stops it. Clients only show
+ * it and play its sounds, so no number of open windows can say anything twice.
  *
  * Only the operator's own Spaceterm registers (`claim`): a test run claiming
  * "control" would take it from them.
  */
 
 export const TRIGGER_WORD = 'control'
+/**
+ * What "control" is heard as often enough to count as it: Voice Operator
+ * treats each as the trigger word, and refuses them if another consumer has
+ * one. "Patrol" is the phone's dictation mishearing it.
+ */
+export const TRIGGER_ALIASES = ['patrol']
 export const CLIENT_NAME = 'spaceterm'
 export const HANDS_FREE_PROTOCOL = 1
 
@@ -120,7 +126,7 @@ export class VoiceOperatorHandsFree {
       if (this.macWanted) this.onEvent({ type: 'session-ended', why: 'disconnected' })
     })
     this.control = connection
-    connection.write(JSON.stringify({ type: 'hello', protocol: HANDS_FREE_PROTOCOL, client: CLIENT_NAME, trigger: TRIGGER_WORD }))
+    connection.write(JSON.stringify({ type: 'hello', protocol: HANDS_FREE_PROTOCOL, client: CLIENT_NAME, trigger: TRIGGER_WORD, aliases: TRIGGER_ALIASES }))
   }
 
   /**
@@ -160,9 +166,13 @@ export class VoiceOperatorHandsFree {
     this.control?.write(JSON.stringify(on ? { type: 'start', source: 'mac' } : { type: 'stop' }))
   }
 
-  /** Control's attention on the Mac's hands-free (hands-free-attention.ts). */
-  sendAttention(message: AttentionMessage): void {
-    if (this.welcomed) this.control?.write(JSON.stringify(message))
+  /**
+   * Move the user's attention, on every source: always listening to Control,
+   * or split attention — as when the user typed "stop talking" to it. Voice
+   * Operator moves it itself for what is said hands-free.
+   */
+  setListening(listening: 'always' | 'split'): void {
+    if (this.welcomed) this.control?.write(JSON.stringify({ type: 'attention', listening }))
   }
 
   /**
@@ -197,24 +207,36 @@ export class VoiceOperatorHandsFree {
   }
 }
 
+/**
+ * A phrase Voice Operator acted on itself (its `HandsFreePhrases.Command`):
+ * `always-listening` and `stop-listening` moved the user's attention, so they
+ * are no words for Control; `quiet` ("stop talking", "let me turn this off",
+ * …) is Control's to act on: it goes quiet.
+ */
+export type HandsFreeCommand = 'always-listening' | 'stop-listening' | 'quiet'
+const COMMANDS: readonly HandsFreeCommand[] = ['always-listening', 'stop-listening', 'quiet']
+
 /** What the server does with one of Voice Operator's messages, for Control. */
 export type HandsFreeAction =
   /**
    * The words said, the wake word off; empty when nothing was caught for
-   * Control. `triggered`: they began with the wake word, rather than being
-   * said in the conversation window without it.
+   * Control. `triggered`: they began with the wake word (or an alias),
+   * rather than being said always listening without it. `command`: a phrase
+   * Voice Operator acted on.
    */
-  | { kind: 'words'; text: string; interrupted: boolean; triggered: boolean }
+  | { kind: 'words'; text: string; interrupted: boolean; triggered: boolean; command?: HandsFreeCommand }
   /** The user began talking over Control `msAgo` ago, and it was for Control. */
   | { kind: 'cut-in'; msAgo: number }
 
 /** What Control is owed for `event`, if anything: its words, or being cut off. */
 export function handsFreeAction(event: VoiceOperatorEvent): HandsFreeAction | undefined {
   if (event.type === 'transcript') {
-    const trigger = typeof event.trigger === 'string' ? event.trigger : TRIGGER_WORD
     const said = String(event.text ?? '').trim()
-    const text = cleanHandsFreeText(said, trigger)
-    return { kind: 'words', text, interrupted: event.interrupted === true, triggered: text !== said }
+    // Voice Operator takes the word, or the alias said, off itself (`body`); an older one did not.
+    const text = typeof event.body === 'string' ? event.body.trim() : cleanHandsFreeText(said, TRIGGER_WORD)
+    const triggered = typeof event.body === 'string' ? typeof event.trigger === 'string' : text !== said
+    const command = COMMANDS.find((c) => c === event.command)
+    return { kind: 'words', text, interrupted: event.interrupted === true, triggered, ...(command ? { command } : {}) }
   }
   if (event.type === 'cut-in') return { kind: 'cut-in', msAgo: typeof event.msAgo === 'number' ? Math.round(event.msAgo) : 0 }
   return undefined

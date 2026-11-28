@@ -15,10 +15,8 @@ function harness() {
   const tones: string[] = []
   const cues: string[] = []
   const haptics: string[] = []
-  const pending: boolean[] = []
   let cutIns = 0
-  let now = 1_000_000
-  const tickers = new Set<() => void>()
+  const now = 1_000_000
   const deps: HandsFreeDeps = {
     link: {
       start: () => calls.push('start'),
@@ -30,22 +28,18 @@ function harness() {
     log: () => {},
     handsFreeCue: (cue) => { tones.push(cue) },
     playCue: (cue) => { cues.push(cue) },
-    pendingTone: (on) => { pending.push(on) },
     haptic: (pattern) => { haptics.push(pattern) },
     noteCutIn: () => { cutIns++ },
     record: () => {},
-    now: () => now,
-    every: (_ms, fn) => { tickers.add(fn); return () => tickers.delete(fn) },
   }
   const uninstall = installHandsFree(deps)
   const vo = (event: Record<string, unknown>, audio = true) => { for (const fn of listeners) fn(event, audio) }
   const state = (phase: string, extra: Record<string, unknown> = {}) =>
-    vo({ type: 'state', phase, conversation: false, closesAt: null, checking: false, pending: false, ...extra })
+    vo({ type: 'state', phase, conversation: false, checking: false, focus: null, ...extra })
   return {
-    uninstall, vo, state, calls, tones, cues, haptics, pending, cutIns: () => cutIns, kept,
+    uninstall, vo, state, calls, tones, cues, haptics, cutIns: () => cutIns, kept,
     dictated: (text: string) => { for (const fn of keptListeners) fn(text) },
     cannotKeep: () => { keeps = false },
-    elapse: (ms: number) => { now += ms; for (const fn of tickers) fn() },
     now: () => now,
   }
 }
@@ -78,10 +72,10 @@ describe('hands-free, following Voice Operator', () => {
     expect(h.calls).toEqual(['start', 'stop'])
   })
 
-  it('shows its phase, window and checking', () => {
+  it('shows its phase, whether it is always listening, and checking', () => {
     h = harness()
-    h.state('listening', { conversation: true, checking: true })
-    expect(useHandsFree.getState()).toMatchObject({ phase: 'listening', conversation: true, checking: true, secondsLeft: 15 })
+    h.state('listening', { conversation: true, checking: true, focus: 'spaceterm' })
+    expect(useHandsFree.getState()).toMatchObject({ phase: 'listening', conversation: true, checking: true })
     h.state('hearing')
     expect(useHandsFree.getState().phase).toBe('hearing')
   })
@@ -113,31 +107,13 @@ describe('hands-free, following Voice Operator', () => {
     expect(useHandsFree.getState()).toMatchObject({ route: 'ear', echoExperiment: 'standby' })
   })
 
-  it('counts the window down from when Voice Operator says it closes', () => {
-    h = harness()
-    h.state('listening', { conversation: true, closesAt: h.now() + 9_500 })
-    expect(useHandsFree.getState().secondsLeft).toBe(10)
-    h.elapse(5_000)
-    expect(useHandsFree.getState().secondsLeft).toBe(5)
-    h.state('listening', { conversation: false })
-    expect(useHandsFree.getState().secondsLeft).toBeNull()
-  })
-
-  it('beeps while Voice Operator is deciding, and stops before the cue that says what it decided', () => {
-    h = harness()
-    h.state('listening', { pending: true })
-    h.vo({ type: 'cue', name: 'notWakeWord' })
-    h.state('listening', { pending: false })
-    expect(h.pending).toEqual([true, false])
-    expect(h.tones).toEqual(['notWakeWord'])
-  })
-
   it('plays its cues as this device\'s tones, and its haptics', () => {
     h = harness()
-    for (const name of ['ready', 'dictationStart', 'dictationEnd', 'conversationClosed', 'shutdown']) h.vo({ type: 'cue', name })
+    for (const name of ['ready', 'dictationStart', 'alwaysListening', 'splitAttention', 'notWakeWord', 'shutdown']) h.vo({ type: 'cue', name })
     h.vo({ type: 'cue', name: 'dictationStart', haptic: 'tap' })
     h.vo({ type: 'cue', name: 'error' })
-    expect(h.tones).toEqual(['handsFreeReady', 'dictationStart', 'dictationEnd', 'conversationClosed', 'controlShutdown', 'dictationStart'])
+    // An older Voice Operator's alarm and shutdown are no tones any more.
+    expect(h.tones).toEqual(['handsFreeReady', 'dictationStart', 'alwaysListening', 'splitAttention', 'dictationStart'])
     expect(h.haptics).toEqual(['tap'])
     expect(h.cues).toEqual(['error'])
   })
@@ -161,7 +137,7 @@ describe('hands-free, following Voice Operator', () => {
 
   it('leaves Control to the server: its words are not handed on here, and a cut-in only explains its silence', () => {
     h = harness()
-    h.vo({ type: 'transcript', text: 'Control, what is Kevin doing?', trigger: 'control', interrupted: false, reason: 'finished', shutdown: false })
+    h.vo({ type: 'transcript', text: 'Control, what is Kevin doing?', trigger: 'control', body: 'what is Kevin doing?', interrupted: false, reason: 'finished', command: null })
     h.vo({ type: 'cut-in', msAgo: 2950, at: 0 })
     expect(h.cutIns()).toBe(1)
     expect(h.calls).toEqual([])
@@ -170,10 +146,9 @@ describe('hands-free, following Voice Operator', () => {
   it('shows everything but plays nothing in a window that is not the one playing its sounds', () => {
     h = harness()
     h.vo({ type: 'session', source: 'mac' }, false)
-    h.vo({ type: 'state', phase: 'listening', conversation: true, closesAt: null, checking: false, pending: true }, false)
+    h.vo({ type: 'state', phase: 'listening', conversation: true, checking: false, focus: 'spaceterm' }, false)
     h.vo({ type: 'cue', name: 'dictationStart', haptic: 'tap' }, false)
     h.vo({ type: 'session-ended', why: 'incognito' }, false)
-    expect(h.pending).toEqual([])
     expect(h.tones).toEqual([])
     expect(h.haptics).toEqual([])
     expect(h.cues).toEqual([])
@@ -198,16 +173,6 @@ describe('hands-free, following Voice Operator', () => {
     expect(useHandsFree.getState().on).toBe(false)
     expect(h.cues).toEqual(['error'])
     expect(h.calls).toEqual(['start', 'stop'])
-  })
-
-  it('turns off when ended by voice, with no error on top of its own cue', () => {
-    h = harness()
-    setHandsFree(true)
-    h.vo({ type: 'cue', name: 'shutdown' })
-    h.vo({ type: 'session-ended', why: 'shutdown' })
-    expect(useHandsFree.getState().on).toBe(false)
-    expect(h.tones).toEqual(['controlShutdown'])
-    expect(h.cues).toEqual([])
   })
 
   it('stays on, getting ready, while Voice Operator restarts', () => {

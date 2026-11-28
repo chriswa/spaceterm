@@ -1,43 +1,42 @@
-import { isControlShutdown, isControlStopTalking, isStopListening } from '../shared/control-shutdown'
+import { isControlQuiet } from '../shared/control-shutdown'
+import type { HandsFreeCommand } from './voice-operator-hands-free'
 
 /**
  * What the server does with words for Control, before the model sees any:
  *
- * - `overheard` — said in the conversation window without "Control" while
- *   Control has been told to stop talking: not for it. The user is talking
- *   to someone else.
  * - `nothing` — nothing was caught for Control.
- * - `away` — "let me turn this off" or "Control, shutdown": replies Off, and
- *   hands-free goes off with it (Voice Operator turns it off itself).
- * - `stop-talking` — "stop talking", "stop conversation" or "end
- *   conversation": replies Off, and attention dismissed — Control hears
- *   nothing more until "Control"; hands-free stays on.
- * - `stop-listening` — "stop listening": attention dismissed, replies as
- *   they were, and no words for Control.
+ * - `quiet` — "stop talking", "end conversation", "shutdown", "let me turn
+ *   this off" and the rest: Control's voice is cut off and its replies go
+ *   Off, at once and without asking the model, and the user's attention goes
+ *   to split attention — Control hears nothing more until "Control".
+ *   Hands-free stays on.
+ * - `attention` — "always listening", "sidebar" or "stop listening", said
+ *   hands-free: Voice Operator has moved the user's attention already; no
+ *   words for Control.
  * - `dictate` — "dictate …": not for Control at all; the rest is kept on the
  *   device it was said on (`dictatedText`).
  * - `hear` — words for the model.
+ *
+ * Hands-free, Voice Operator recognises the phrases (`command`) and moves the
+ * user's attention itself; typed, or dictated with the microphone button, they
+ * are recognised here (control-shutdown.ts).
  */
-export type ReceptionistWordsRoute = 'overheard' | 'nothing' | 'away' | 'stop-talking' | 'stop-listening' | 'dictate' | 'hear'
+export type ReceptionistWordsRoute = 'nothing' | 'quiet' | 'attention' | 'dictate' | 'hear'
 
-/**
- * Words dictated hands-free, the wake word off. `triggered`: they began with
- * it. `hushed`: Control was told to stop talking, and has not heard
- * "Control" since.
- */
-export function routeHandsFreeWords(words: { text: string; triggered: boolean }, hushed: boolean): ReceptionistWordsRoute {
-  if (hushed && !words.triggered) return 'overheard'
+/** Words dictated hands-free, the wake word off, with the command Voice Operator made of them, if any. */
+export function routeHandsFreeWords(words: { text: string; command?: HandsFreeCommand }): ReceptionistWordsRoute {
+  if (words.command === 'quiet') return 'quiet'
+  if (words.command) return 'attention'
   if (dictatedText(words.text) !== undefined) return 'dictate'
-  if (isStopListening(words.text)) return 'stop-listening'
-  return routeWords(words.text)
+  return words.text ? 'hear' : 'nothing'
 }
 
 /**
  * What follows "dictate" at the start of words said hands-free, for the
  * device to keep — the Mac's clipboard, the phone's last dictation for its
  * Action button — or undefined when they do not start with it. "Dictate"
- * is no wake word: it is heard only where any words would be, in the
- * conversation window or after "Control". Its first letter is capitalised
+ * is no wake word: it is heard only where any words would be, always
+ * listening or after "Control". Its first letter is capitalised
  * ("dictate, haha" is "Haha"), unless the word is cased oddly ("iPhone").
  */
 export function dictatedText(text: string): string | undefined {
@@ -48,9 +47,8 @@ export function dictatedText(text: string): string | undefined {
 }
 
 /** A whole message to Control — typed, or a dictation sent from the microphone button. */
-export function routeWords(text: string): Exclude<ReceptionistWordsRoute, 'overheard' | 'stop-listening' | 'dictate'> {
+export function routeWords(text: string): Extract<ReceptionistWordsRoute, 'nothing' | 'quiet' | 'hear'> {
   if (!text) return 'nothing'
-  if (isControlShutdown(text)) return 'away'
-  if (isControlStopTalking(text)) return 'stop-talking'
+  if (isControlQuiet(text)) return 'quiet'
   return 'hear'
 }

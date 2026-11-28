@@ -10,8 +10,8 @@ import { useHoldState } from './HandsFreeButton'
  * down. Solid while audio is going out, pulsing while the words are waited for.
  *
  * While the microphone is merely held — always-on mode — the same place shows
- * “let me turn this off”, quoted, in cyan instead: a reminder of the phrase that sends
- * Control away (control-shutdown.ts). "MIC" replaces it whenever it shows.
+ * “let me turn this off”, quoted, in cyan instead: a reminder of the phrase that quiets
+ * Control (control-shutdown.ts). "MIC" replaces it whenever it shows.
  */
 export function MicIndicator() {
   return <MicLabel alwaysOn={useHoldState() !== 'off'} />
@@ -24,7 +24,7 @@ export function MicLabel({ alwaysOn }: { alwaysOn: boolean }) {
   if (!capturing && !transcribing) {
     if (!alwaysOn) return null
     return (
-      <div className="m-mic-label m-mic-label--reminder" aria-label={`Say "${LET_ME_TURN_THIS_OFF.join(' ')}" to send Control away`}>
+      <div className="m-mic-label m-mic-label--reminder" aria-label={`Say "${LET_ME_TURN_THIS_OFF.join(' ')}" to quiet Control`}>
         “{LET_ME_TURN_THIS_OFF.join(' ')}”
       </div>
     )

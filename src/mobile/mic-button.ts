@@ -48,14 +48,3 @@ export function micLook(i: MicInputs): MicLook {
   if (i.hold === 'held') return 'armed'
   return i.hold === 'preparing' ? 'preparing' : 'off'
 }
-
-/**
- * How much of the conversation window's ring (on the hands-free button) is left, 0..1. The window's
- * length is whatever `secondsLeft` was at its fullest — it is full when the
- * window opens and whenever anyone speaks — so tuning it on the Mac needs
- * nothing here.
- */
-export function conversationLeft(secondsLeft: number | null, fullest: number): number {
-  if (secondsLeft === null || fullest <= 0) return 0
-  return Math.max(0, Math.min(1, secondsLeft / fullest))
-}

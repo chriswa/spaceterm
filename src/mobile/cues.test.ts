@@ -8,7 +8,7 @@ describe('cueSamples', () => {
   })
 
   it('fades in from silence and stays within full scale', () => {
-    const s = cueSamples('conversationClosed')
+    const s = cueSamples('splitAttention')
     expect(s[0]).toBe(0)
     expect(Math.max(...Array.from(s).map(Math.abs))).toBeLessThanOrEqual(1)
   })
@@ -29,7 +29,7 @@ describe('cueSamples', () => {
     expect(crossings(beep) / beep.length).toBeGreaterThan(crossings(boop) / boop.length)
   })
   it('the "taken, no reply coming" jingle is unlike every other cue', () => {
-    const others = ['error', 'nothingToSay', 'handsFreeReady', 'conversationClosed', 'dictationStart', 'dictationEnd', 'controlShutdown'] as const
+    const others = ['error', 'nothingToSay', 'handsFreeReady', 'splitAttention', 'dictationStart', 'alwaysListening'] as const
     const jingle = cueSamples('heardUnattached').length
     for (const other of others) expect(cueSamples(other).length).not.toBe(jingle)
   })
@@ -44,7 +44,7 @@ describe('CueTracker', () => {
     const stopped: string[] = []
     expect(t.started(cue('error', stopped, 0), true, 0).overlapping).toEqual([])
     expect(t.started(cue('nothingToSay', stopped, 100), true, 100).overlapping).toEqual(['error'])
-    expect(t.started(cue('conversationClosed', stopped, 400), true, 400).overlapping).toEqual([])
+    expect(t.started(cue('splitAttention', stopped, 400), true, 400).overlapping).toEqual([])
   })
 
   it('keeps only the newest cue waiting on a stopped context, so they cannot sound together', () => {
@@ -52,10 +52,10 @@ describe('CueTracker', () => {
     const stopped: string[] = []
     t.started(cue('error', stopped, 0), false, 0)
     t.started(cue('nothingToSay', stopped, 10), false, 10)
-    expect(t.started(cue('conversationClosed', stopped, 20), false, 20).superseded).toEqual(['nothingToSay'])
+    expect(t.started(cue('splitAttention', stopped, 20), false, 20).superseded).toEqual(['nothingToSay'])
     expect(stopped).toEqual(['error', 'nothingToSay'])
     // Resumed promptly: the one left plays, a little late.
-    expect(t.resumed(120)).toEqual({ dropped: [], late: [{ cue: 'conversationClosed', lateMs: 100 }] })
+    expect(t.resumed(120)).toEqual({ dropped: [], late: [{ cue: 'splitAttention', lateMs: 100 }] })
   })
 
   it('drops a cue that waited too long for the audio to come back', () => {

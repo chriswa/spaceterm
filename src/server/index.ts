@@ -18,7 +18,6 @@ import {
 } from './resume-target'
 import { assertNever, unhandledVariant } from '../shared/exhaustive'
 import { dictatedText, routeHandsFreeWords, routeWords } from './receptionist-words'
-import { AttentionKeeper, type AttentionMessage } from './hands-free-attention'
 import { hookPayloadAgentType, isForeignAgentHook } from './hook-agent'
 import { agentTypeOrDefault, type AgentType } from '../shared/agent-type'
 import { createAgentDrivers, driverFor, type AgentDriver, type AgentLaunchSpec } from './agent-drivers'
@@ -52,7 +51,7 @@ import { setupShellIntegration } from './shell-integration'
 import { shipIt } from './ship-it'
 import { RemoteDictation } from './remote-dictation'
 import { DictationPresence } from './dictation-presence'
-import { HandsFreePresence, REAL_CONNECT, VoiceOperatorHandsFree, handsFreeAction, type LineConnection, type VoiceOperatorEvent } from './voice-operator-hands-free'
+import { HandsFreePresence, REAL_CONNECT, VoiceOperatorHandsFree, handsFreeAction, type HandsFreeCommand, type LineConnection, type VoiceOperatorEvent } from './voice-operator-hands-free'
 import { UsageTracker } from './usage-tracker'
 import { SystemStatsWatcher } from './system-stats'
 import { SpeechLinks } from './voice-operator-speech'
@@ -457,9 +456,7 @@ const voiceOperatorHandsFree = new VoiceOperatorHandsFree(
     log: (message) => serverLog(message),
   },
   (event) => {
-    const attention = attentionFor('mac', (message) => voiceOperatorHandsFree.sendAttention(message))
-    keepAttention(attention, event)
-    actOnHandsFree(event, DESKTOP_DEVICE, attention)
+    actOnHandsFree(event, DESKTOP_DEVICE)
     handsFreePresence.see('mac', event)
     // Every window shows it; the first one plays its sounds, so each is heard once.
     let audio = true
@@ -475,73 +472,11 @@ const voiceOperatorHandsFree = new VoiceOperatorHandsFree(
 const handsFreeStreams = new Map<string, LineConnection>()
 
 /**
- * Control was told to stop talking ("stop talking", "stop conversation",
- * "end conversation") and has not been spoken to with "Control" since:
- * attention is dismissed, and what reaches Control without "Control" all the
- * same (a dictation already under way) is for someone else. Over as soon as
- * any device holds Control again, however it came to.
- */
-let receptionistHushed = false
-
-/**
  * Who owns a client's dictations: its device, which a reconnect keeps, so a
  * phone back from a dropped connection can carry on with what it was saying.
  */
 const dictationOwner = (client: { device?: ClientDevice; id: string }) => client.device?.id ?? client.id
 
-/**
- * Control's attention on each hands-free session — whether the user must say
- * "Control" first — by `mac` or the phone's device, which outlives a
- * reconnect. See hands-free-attention.ts.
- */
-const handsFreeAttention = new Map<string, AttentionKeeper>()
-
-function attentionFor(key: string, send: (message: AttentionMessage) => void): AttentionKeeper {
-  let keeper = handsFreeAttention.get(key)
-  if (!keeper) {
-    keeper = new AttentionKeeper((message) => {
-      serverLog(`[hands-free] attention ${message.state} on ${key}${message.closesAt ? ` until ${new Date(message.closesAt).toISOString()}` : ''}`)
-      send(message)
-    })
-    handsFreeAttention.set(key, keeper)
-  }
-  return keeper
-}
-
-/** A phone's attention, told to whichever of its connections has the stream now. */
-function phoneAttention(owner: string): AttentionKeeper {
-  return attentionFor(`phone:${owner}`, (message) => {
-    const client = [...clients].find((c) => dictationOwner(c) === owner && handsFreeStreams.has(c.id))
-    if (client) handsFreeStreams.get(client.id)?.write(JSON.stringify(message))
-  })
-}
-
-/**
- * What Voice Operator says that attention is decided on: hands-free coming
- * on engages it (unless Control was told to stop talking), quiet times it,
- * and each alarm counts towards dismissing it.
- */
-function keepAttention(attention: AttentionKeeper, event: VoiceOperatorEvent): void {
-  switch (event.type) {
-    case 'session':
-      if (typeof event.conversationMs === 'number') attention.engagedMs = event.conversationMs
-      if (receptionistHushed) attention.dismiss()
-      else attention.engage()
-      break
-    case 'resumed':
-      attention.restate()
-      break
-    case 'session-ended':
-      attention.reset()
-      break
-    case 'state':
-      attention.see(event.quiet === true)
-      break
-    case 'cue':
-      if (event.name === 'notWakeWord') attention.alarmed()
-      break
-  }
-}
 /** The phone's audio and lifecycle record, ~/.spaceterm/mobile-events.jsonl. */
 const mobileEventsLog = new MobileEventsLog()
 const automationEventLog = new AutomationEventLog()
@@ -563,7 +498,7 @@ function cutInOnReceptionist(cutInMsAgo: number | undefined): void {
  * else, once: the words said go to Control, which comes to `holder`, the
  * device they were said on; a cut-in stops Control. Clients only show it.
  */
-function actOnHandsFree(event: VoiceOperatorEvent, holder: ReceptionistHolder | undefined, attention: AttentionKeeper): void {
+function actOnHandsFree(event: VoiceOperatorEvent, holder: ReceptionistHolder | undefined): void {
   const action = handsFreeAction(event)
   if (!action) return
   if (action.kind === 'cut-in') {
@@ -573,48 +508,40 @@ function actOnHandsFree(event: VoiceOperatorEvent, holder: ReceptionistHolder | 
   }
   // Heard, not yet routed: where the words go — Control, or kept off it by "dictate" — is logged where they go.
   serverLog(`[hands-free] ${action.text.length} chars heard from ${holder?.label ?? 'a phone'} (ended on ${String(event.reason)}${action.interrupted ? ', having cut Control off' : ''})`)
-  handsFreeWords(action, holder, attention)
+  handsFreeWords(action, holder)
 }
 
 /**
  * Words dictated hands-free, the wake word off, for Control; empty when
  * nothing was caught for it, so that it stops waiting and carries on with
  * whatever the dictation stopped. `interrupted`: the dictation cut Control's
- * reply off. Speaking to Control hands-free brings it to `holder` speaking,
- * not writing: the user is talking, so wants to hear the answer — and
- * engages its attention, so what they say next needs no "Control".
+ * reply off. Speaking to Control hands-free brings it to `holder`, its
+ * replies as that device had them (Hear, or Read). Which words need
+ * "Control" first is Voice Operator's to decide (always listening or split
+ * attention), and so are the phrases that move between them.
  */
 function handsFreeWords(
-  words: { text: string; interrupted: boolean; triggered: boolean }, holder: ReceptionistHolder | undefined, attention: AttentionKeeper,
+  words: { text: string; interrupted: boolean; triggered: boolean; command?: HandsFreeCommand }, holder: ReceptionistHolder | undefined,
 ): void {
   if (!receptionist) return
-  const route = routeHandsFreeWords(words, receptionistHushed)
-  if (route === 'nothing' ? words.triggered : route === 'hear') attention.engage()
-  switch (route) {
-    case 'overheard':
-      serverLog(`[receptionist] ${words.text.length} chars from ${holder?.label ?? 'a phone'} without "Control" since "stop talking": not for Control`)
-      receptionist.heardNothing(words.interrupted)
-      return
+  const from = holder?.label ?? 'a phone'
+  switch (routeHandsFreeWords(words)) {
     case 'nothing':
-      // "Control." alone brings Control back from away, as words would — but
+      // "Control." alone brings Control back from Off, as words would — but
       // only when nobody holds it: a misheard wake word with nothing after it
       // must not take Control from another device.
-      if (holder && !stateManager.getReceptionistHolder()) {
-        serverLog(`[receptionist] "Control." alone from ${holder.label}: back from away`)
-        holdReceptionistSpeaking(holder)
+      if (words.triggered && holder && !stateManager.getReceptionistHolder()) {
+        serverLog(`[receptionist] "Control." alone from ${holder.label}: back from Off`)
+        setReceptionistHolder(holder)
       }
       receptionist.heardNothing(words.interrupted)
       return
-    case 'away':
-      sendReceptionistAway(words.text, holder?.label, words.interrupted)
+    case 'quiet':
+      quietReceptionist(words.text, from, words.interrupted)
       return
-    case 'stop-talking':
-      stopReceptionistTalking(words.text, holder?.label, words.interrupted)
-      return
-    case 'stop-listening':
-      // Attention dismissed, as it was: Control keeps its replies, and gets no words.
-      serverLog(`[receptionist] "${words.text}" from ${holder?.label ?? 'a phone'}: "Control" needed again`)
-      attention.dismiss()
+    case 'attention':
+      // Voice Operator has moved the user's attention, and played its cue: no words for Control.
+      serverLog(`[receptionist] "${words.text}" from ${from}: ${words.command}, not for Control`)
       receptionist.heardNothing(words.interrupted)
       return
     case 'dictate':
@@ -624,40 +551,27 @@ function handsFreeWords(
       return
     case 'hear':
       // The wake word names Control: speaking to it brings it here.
-      if (holder) holdReceptionistSpeaking(holder)
+      if (holder) setReceptionistHolder(holder)
       void receptionist.hear(words.text, 'spoken')
   }
 }
 
-/** Control to `holder`, unmuted there: hands-free speech is answered aloud. */
-function holdReceptionistSpeaking(holder: ReceptionistHolder): void {
-  setReceptionistMuted(holder.deviceId, false)
-  setReceptionistHolder(holder)
-}
-
 /**
- * "Let me turn this off" or "Control, shutdown" (control-shutdown.ts), said
- * hands-free or as a whole message: away, at once and without asking the
- * model, until "Control" again brings it back. Let go before the dictation
- * that carried the words does, so nothing resumes on that device first.
+ * A quiet phrase — "stop talking", "end conversation", "shutdown", "let me
+ * turn this off", … (control-shutdown.ts) — said hands-free or as a whole
+ * message: at once and without asking the model, Control lets go of the
+ * device, as the Off choice does — its voice cut off with whatever was
+ * queued, its replies waiting as unread text — until "Control" brings it
+ * back. Hands-free stays on, in split attention: Voice Operator moved it there
+ * for what was said hands-free, and is told to here for anything else. Let go
+ * before the dictation that carried the words does, so nothing resumes on
+ * that device first.
  */
-function sendReceptionistAway(text: string, from: string | undefined, interrupted: boolean): void {
-  serverLog(`[receptionist] "${text}" from ${from ?? 'a client'}: away until "Control" again`)
+function quietReceptionist(text: string, from: string, interrupted: boolean, tellVoiceOperator = false): void {
+  serverLog(`[receptionist] "${text}" from ${from}: quiet, until "Control" again`)
   setReceptionistHolder(null)
   receptionist?.sentAway(interrupted)
-}
-
-/**
- * "Stop talking", "stop conversation" or "end conversation"
- * (control-shutdown.ts): away as `sendReceptionistAway` is — replies Off,
- * the voice cut off with whatever was queued, no news spoken — with
- * hands-free left on, and hushed: Control hears nothing more until the user
- * says "Control", which brings it back speaking.
- */
-function stopReceptionistTalking(text: string, from: string | undefined, interrupted: boolean): void {
-  sendReceptionistAway(text, from, interrupted)
-  receptionistHushed = true
-  for (const attention of handsFreeAttention.values()) attention.dismiss()
+  if (tellVoiceOperator) voiceOperatorHandsFree.setListening('split')
 }
 
 const clientLabel = (client: { name?: string; id: string }) => `${client.name ?? 'client'} ${client.id.slice(0, 8)}`
@@ -1121,7 +1035,6 @@ function receptionistHolderMessage(): ServerMessage {
  */
 function setReceptionistHolder(to: ReceptionistHolder | null): void {
   const holder = to && { deviceId: to.deviceId, label: to.label, ...(stateManager.isReceptionistMuted(to.deviceId) ? { muted: true as const } : {}) }
-  if (holder) receptionistHushed = false
   if (stateManager.setReceptionistHolder(holder)) {
     serverLog(`[receptionist] now held by ${holder?.label ?? 'nobody'}`)
     broadcastToAll(receptionistHolderMessage())
@@ -2722,9 +2635,7 @@ function handleMessage(client: ClientConnection, msg: ClientMessage): void {
           if (event) {
             // Acted on here, before the phone has it; the phone only shows it and plays its sounds.
             const holder = client.device ? { deviceId: client.device.id, label: client.device.label } : undefined
-            const attention = phoneAttention(dictationOwner(client))
-            keepAttention(attention, event)
-            actOnHandsFree(event, holder, attention)
+            actOnHandsFree(event, holder)
             handsFreePresence.see(key, event)
           }
           send(client.link, { type: 'hands-free-stream', kind: 'line', line })
@@ -2765,8 +2676,8 @@ function handleMessage(client: ClientConnection, msg: ClientMessage): void {
         remoteDictation.delivered(dictationOwner(client))
         break
       }
-      if (route === 'away' || route === 'stop-talking') {
-        (route === 'away' ? sendReceptionistAway : stopReceptionistTalking)(text, client.device?.label, false)
+      if (route === 'quiet') {
+        quietReceptionist(text, client.device?.label ?? 'a client', false, true)
         remoteDictation.delivered(dictationOwner(client))
         break
       }

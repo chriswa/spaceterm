@@ -28,7 +28,7 @@ describe('VoiceOperatorHandsFree', () => {
     link.setClientsPresent(true)
     link.check()
     expect(vo.connections).toHaveLength(1)
-    expect(vo.connections[0].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control' }])
+    expect(vo.connections[0].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control', aliases: ['patrol'] }])
     vo.connections[0].say({ type: 'welcome', protocol: 1 })
     expect(link.ready).toBe(true)
     vo.restart(43)
@@ -86,7 +86,7 @@ describe('VoiceOperatorHandsFree', () => {
     vo.restart(44)
     link.check()
     vo.connections[2].say({ type: 'welcome', protocol: 1 })
-    expect(vo.connections[2].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control' }])
+    expect(vo.connections[2].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control', aliases: ['patrol'] }])
   })
 
   it('registers only while a client is connected, and turns the Mac on again when one is back', () => {
@@ -143,11 +143,22 @@ describe('handsFreeAction', () => {
     expect(handsFreeAction({ type: 'state', phase: 'listening' })).toBeUndefined()
   })
 
-  it('says whether the words began with the wake word or were said in the conversation window without it', () => {
+  it('says whether the words began with the wake word or were said always listening without it', () => {
     expect(handsFreeAction({ type: 'transcript', text: 'And the tests?', trigger: 'control', interrupted: false }))
       .toEqual({ kind: 'words', text: 'And the tests?', interrupted: false, triggered: false })
     expect(handsFreeAction({ type: 'transcript', text: '', trigger: 'control', interrupted: false }))
       .toEqual({ kind: 'words', text: '', interrupted: false, triggered: false })
+  })
+
+  it("takes Voice Operator's body, which has the alias said taken off, and its command", () => {
+    expect(handsFreeAction({ type: 'transcript', text: 'Patrol, run the tests.', trigger: 'control', body: 'run the tests.', interrupted: false, command: null }))
+      .toEqual({ kind: 'words', text: 'run the tests.', interrupted: false, triggered: true })
+    expect(handsFreeAction({ type: 'transcript', text: 'And the tests?', trigger: null, body: 'And the tests?', interrupted: false, command: null }))
+      .toEqual({ kind: 'words', text: 'And the tests?', interrupted: false, triggered: false })
+    expect(handsFreeAction({ type: 'transcript', text: 'Stop talking.', trigger: null, body: 'Stop talking.', interrupted: true, command: 'quiet' }))
+      .toEqual({ kind: 'words', text: 'Stop talking.', interrupted: true, triggered: false, command: 'quiet' })
+    expect(handsFreeAction({ type: 'transcript', text: 'Control, sidebar.', trigger: 'control', body: 'sidebar.', interrupted: false, command: 'always-listening' }))
+      .toEqual({ kind: 'words', text: 'sidebar.', interrupted: false, triggered: true, command: 'always-listening' })
   })
 })
 
