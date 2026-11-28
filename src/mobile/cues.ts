@@ -19,8 +19,9 @@
  * (ready-cue.ts); `dictationStart`, two notes up, as its words begin to
  * be taken down; and, as each utterance's words are transcribed, the cue for
  * the mode the user is now in (Voice Operator's): `alwaysListening`, two notes
- * down — no need to say "Control" next — or `splitAttention`, three soft steps
- * down — "Control" is needed next. `dictationKept`, a quick high sparkle — G6
+ * down — no need to say "Control" next — or `splitAttention`, a bright
+ * "da-da-ding", G5 twice then up to C6 — "Control" is needed next. It used to
+ * be three steps down, which sounded sad. `dictationKept`, a quick high sparkle — G6
  * C7 G6, up to a held D7 — follows the mode's cue when the words began with
  * "dictate": kept, not sent to Control — on the
  * Mac's clipboard, or on the phone for its Action button to copy. It ends
@@ -53,9 +54,9 @@ export type Cue = 'error' | 'nothingToSay' | 'handsFreeReady' | 'splitAttention'
 
 /**
  * Hands-free's tones (`playHandsFreeCue`), beside its haptics: ready to
- * listen — three steps up, split attention's turned round; words being taken
- * down — two notes up; taken down, always listening — two notes down; taken
- * down, split attention — three steps down. Asked for in October 2026, to be
+ * listen — three steps up; words being taken down — two notes up; taken down,
+ * always listening — two notes down; taken down, split attention — G5 twice,
+ * then up a fourth. Asked for in October 2026, to be
  * heard whatever Off / Read / Hear is set to and whatever the Ring/Silent
  * switch says.
  */
@@ -66,7 +67,8 @@ const SEGMENTS: Record<Cue, Array<[number, number]>> = {
   error: [[196, 0.20], [0, 0.07], [196, 0.30]],
   nothingToSay: [[784, 0.10], [0, 0.04], [523, 0.16]],
   handsFreeReady: [[440, 0.08], [0, 0.03], [659, 0.08], [0, 0.03], [880, 0.18]],
-  splitAttention: [[880, 0.08], [0, 0.03], [659, 0.08], [0, 0.03], [440, 0.18]],
+  // G5, G5, up to C6: a repeated note and a lift, nothing like the chirp's two notes down, and not sad.
+  splitAttention: [[784, 0.06], [0, 0.05], [784, 0.06], [0, 0.05], [1047, 0.20]],
   dictationStart: [[659, 0.08], [0, 0.03], [988, 0.12]],
   alwaysListening: [[988, 0.08], [0, 0.03], [659, 0.12]],
   // G5, C#6, A#5 A#5, D#5 — pause — G#5, D#6.

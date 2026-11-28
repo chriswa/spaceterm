@@ -556,7 +556,7 @@ them, so the Ring/Silent switch does not silence them (`playHandsFreeCue`):
 | three soft steps up | hands-free is ready: Voice Operator is listening (its `ready` cue) |
 | two notes up | hands-free has begun taking your words down |
 | two notes down | your words are taken down, and hands-free is always listening: no "Control" needed next |
-| three soft steps down | your words are taken down, and hands-free is in split attention: "Control" is needed next — after every utterance there, and as "stop listening" or a quiet phrase moves you there |
+| G5 twice, then up to C6 ("da-da-ding") | your words are taken down, and hands-free is in split attention: "Control" is needed next — after every utterance there, and as "stop listening" or a quiet phrase moves you there |
 | a high sparkle, rising to a note left hanging | "dictate …": the words were kept, not sent to Control — on the Mac's clipboard, or on the phone for the Action button |
 | the same sparkle, answering it home | the Action button took the last "dictate …" for the clipboard (played by the app, `dictationCopied`) |
 
@@ -631,7 +631,7 @@ consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
 - **Its cues** are Voice Operator's to call and this device's to play: three
   soft steps up as it is ready, two notes up as your words begin to be taken
   down, and — the moment they are transcribed — the cue for the mode you are
-  now in: two notes down always listening, three steps down in split attention.
+  now in: two notes down always listening, "da-da-ding" (G5, G5, C6) in split attention.
 - **Your attention** — whether you need to say "Control" first — is Voice
   Operator's to keep (its DESIGN.md, "Attention"), the same on every device.
   Two modes:
