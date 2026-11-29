@@ -424,6 +424,16 @@ app.whenReady().then(async () => {
     // on every launch even when no window is ever mapped, and on macOS it also
     // makes the app a candidate for Cmd-Tab mid-run.
     app.dock?.hide()
+  } else if (!app.isPackaged) {
+    // In development the running bundle is the stock Electron.app, so the Dock
+    // and Cmd-Tab show Electron's atom. A packaged build gets this same file
+    // as its bundle icon from electron-builder (build/ is its buildResources).
+    // Regenerate with `menubar/.build/release/SpacetermBar --app-icon build/icon.png`.
+    try {
+      app.dock?.setIcon(join(app.getAppPath(), 'build', 'icon.png'))
+    } catch (err: unknown) {
+      logger.log('[dock] failed to set icon: ' + (err instanceof Error ? err.message : String(err)))
+    }
   }
 
   // Which GPU Chromium actually chose. On a dual-GPU MacBook this is the

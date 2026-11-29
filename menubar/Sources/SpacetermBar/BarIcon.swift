@@ -11,7 +11,7 @@ import AppKit
 /// image, so it renders correctly on light and dark menu bars.
 enum BarIcon {
 
-    private static let design = CGSize(width: 20, height: 18)
+    static let design = CGSize(width: 20, height: 18)
     private static let outline: CGFloat = 1.3
 
     static func image(serverUp: Bool, clientUp: Bool, height: CGFloat = 16) -> NSImage {
@@ -47,7 +47,7 @@ enum BarIcon {
     /// Outer disc radius 7 at (8, 9); the bite is a radius 7.5 disc six units
     /// to the right. That leaves a thick, open crescent whose inner arc is
     /// short enough that the outline still reads as a moon, not two circles.
-    private static func crescent() -> NSBezierPath {
+    static func crescent() -> NSBezierPath {
         let c1 = CGPoint(x: 8.0, y: 9), r1: CGFloat = 7.0
         let d: CGFloat = 6.0, r2: CGFloat = 7.5
         let c2 = CGPoint(x: c1.x + d, y: 9)
@@ -79,7 +79,7 @@ enum BarIcon {
     /// One six-point polygon, derived analytically so its outline has no
     /// seams: two outer edges meeting at the tip, two inner edges meeting at
     /// the notch, butt-cut arm ends.
-    private static func boldBrace() -> NSBezierPath {
+    static func boldBrace() -> NSBezierPath {
         let k = (armWidth / 2) / sin(phi)
         let notchX = centreTipX - k
         let n = CGPoint(x: sin(phi), y: cos(phi))   // outward normal of the top arm

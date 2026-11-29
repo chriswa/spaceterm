@@ -187,6 +187,13 @@ private func runIcons(_ dir: String) -> Never {
     exit(0)
 }
 
+private func runAppIcon(_ path: String) -> Never {
+    let url = URL(fileURLWithPath: NSString(string: path).expandingTildeInPath)
+    let ok = MainActor.assumeIsolated { AppIcon.writePNG(to: url) }
+    print(ok ? "wrote \(url.path)" : "failed to write \(url.path)")
+    exit(ok ? 0 : 1)
+}
+
 private func runLoginStatus() -> Never {
     print("bundle     : \(Bundle.main.bundleURL.path)")
     print("in .app    : \(LoginItem.isInBundle)")
@@ -200,6 +207,7 @@ if args.contains("--probe") { MainActor.assumeIsolated { runProbe() } }
 if args.contains("--login-status") { runLoginStatus() }
 if args.contains("--spawn-test") { MainActor.assumeIsolated { runSpawnTest() } }
 if let i = args.firstIndex(of: "--icons"), i + 1 < args.count { runIcons(args[i + 1]) }
+if let i = args.firstIndex(of: "--app-icon"), i + 1 < args.count { runAppIcon(args[i + 1]) }
 if args.contains("--watch") || args.contains("--start") {
     var stopAfter: TimeInterval? = nil
     if let i = args.firstIndex(of: "--stop-after"), i + 1 < args.count { stopAfter = TimeInterval(args[i + 1]) }

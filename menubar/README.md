@@ -122,6 +122,7 @@ starts a second one, and it never signals a process it did not start.
 .build/debug/SpacetermBar --watch        # print state transitions (adopts, does not start)
 .build/debug/SpacetermBar --start --stop-after 60   # start both, stop after 60s, print transitions
 .build/debug/SpacetermBar --icons ~/Desktop/icons   # PNGs of the icon
+.build/debug/SpacetermBar --app-icon ../build/icon.png   # the client's coloured Dock/Cmd-Tab icon
 /Applications/SpacetermBar.app/Contents/MacOS/SpacetermBar --login-status
 ```
 
