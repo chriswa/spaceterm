@@ -22,7 +22,7 @@ import { SOCKET_DIR } from '../../shared/protocol'
 import { TasteStore } from '../../server/spotify/taste'
 import { CachedHttp } from './http'
 import {
-  audioReject, calibrate, capPerArtist, featureFit, featureReject, FIT_FEATURES, fitScore, HeardSet, songKey, spread, tagReject,
+  audioReject, borderlineReason, calibrate, capPerArtist, countsAsTaste, featureFit, featureReject, FIT_FEATURES, fitScore, HeardSet, songKey, spread, tagReject,
   tagSimilarity, titleReject, type Features, type FitFeature, type Spread, type VocalMeasure,
 } from './pure'
 import { deezerByIsrc, deezerSearch, LastFm, ListenBrainz, reccoFeatures, SpotifyClient, type SpotifyTrack } from './sources'
@@ -68,6 +68,8 @@ function toSong(t: SpotifyTrack): Song {
 interface Profile {
   likes: number
   withFeatures: number
+  /** Likes taken as taste: instrumental by ReccoBeats (see countsAsTaste); sung likes are left out of everything below. */
+  tasteLikes: number
   instrumentalShare: number
   features: Record<FitFeature | 'instrumentalness' | 'speechiness', Spread>
   /** Style weights, summing to 1. */
@@ -86,10 +88,14 @@ async function profile(): Promise<void> {
   save('likes.json', liked)
   const features = await reccoFeatures(http, liked.map((s) => s.id))
   log(`ReccoBeats knew ${features.size} of them`)
-  const fs = [...features.values()]
+  const all = [...features.values()]
+  // This playlist is for working to: sung likes are not taste here, however loved.
+  const taste = liked.filter((s) => countsAsTaste(s.title, features.get(s.id)))
+  log(`taken as taste: ${taste.length} instrumental likes (sung likes and likes without features left out)`)
+  const fs = taste.map((s) => features.get(s.id)!)
   const feat = Object.fromEntries([...FIT_FEATURES, 'instrumentalness', 'speechiness'].map((k) => [k, spread(fs.map((f) => f[k as keyof Features]))])) as Profile['features']
   const counts = new Map<string, number>()
-  for (const s of liked) counts.set(s.artist, (counts.get(s.artist) ?? 0) + 1)
+  for (const s of taste) counts.set(s.artist, (counts.get(s.artist) ?? 0) + 1)
   const topArtists = [...counts.entries()].sort((a, b) => b[1] - a[1]).map(([name, songs]) => ({ name, songs }))
   const tagTotals: Record<string, number> = {}
   for (const { name, songs } of topArtists.slice(0, 80)) {
@@ -104,7 +110,8 @@ async function profile(): Promise<void> {
   const p: Profile = {
     likes: liked.length,
     withFeatures: features.size,
-    instrumentalShare: fs.length ? fs.filter((f) => f.instrumentalness >= 0.8).length / fs.length : 0,
+    tasteLikes: taste.length,
+    instrumentalShare: all.length ? all.filter((f) => f.instrumentalness >= 0.8).length / all.length : 0,
     features: feat,
     tags: Object.fromEntries(top.map(([t, w]) => [t, Math.round((w / sum) * 1000) / 1000])),
     topArtists: topArtists.slice(0, 40),
@@ -152,7 +159,9 @@ interface Candidate extends Song { score: number; sources: string[] }
 
 async function discover(): Promise<void> {
   const p = load<Profile>('taste-profile.json')
-  const likes = load<Song[]>('likes.json')
+  const lf = load<Record<string, Features>>('likes-features.json')
+  // Seeds are the instrumental likes only, as in the profile.
+  const likes = load<Song[]>('likes.json').filter((s) => countsAsTaste(s.title, lf[s.id]))
   const suggestions = new Map<string, Suggestion>()
   const add = (artist: string, title: string, score: number, source: string) => {
     if (!artist || !title) return
@@ -227,7 +236,12 @@ interface Verdict extends Candidate {
   fit: number
   reject?: string
   vocals?: VocalMeasure
+  /** Why it might suit a relaxed "no distracting vocals" version: kept out of this strict playlist. */
+  borderline?: string
 }
+
+/** How many songs ReccoBeats calls partly vocal (but not speech) get the audio check, to find borderline ones. */
+const BORDERLINE_CHECKS = 80
 
 /** Well-known sung dance songs, for calibrating the audio check alongside any sung likes. */
 const KNOWN_VOCAL = [
@@ -345,11 +359,23 @@ async function analyse(): Promise<void> {
     const m = await measure(batch)
     for (const v of batch) {
       v.vocals = m.get(v.id) ?? undefined
-      v.reject = audioReject(v.vocals, cal.thresholdDb)
+      v.borderline = borderlineReason(v.vocals, cal.thresholdDb, v.features)
+      v.reject = audioReject(v.vocals, cal.thresholdDb) ?? (v.borderline ? `borderline: ${v.borderline}` : undefined)
       if (!v.reject) passed++
     }
     log(`audio checked ${Math.min(i + 50, passing.length)}, passed ${passed}`)
   }
+  // Partly vocal by ReccoBeats but not speech: maybe wordless textures. Measured only to list them as borderline.
+  const maybe = capPerArtist(verdicts.filter((v) => v.reject?.startsWith('instrumentalness') && v.features && v.features.instrumentalness >= 0.4 &&
+    v.features.speechiness <= 0.08 && !v.vocals).sort((a, b) => b.fit - a.fit), PER_ARTIST).slice(0, BORDERLINE_CHECKS)
+  const mm = await measure(maybe)
+  for (const v of maybe) {
+    v.vocals = mm.get(v.id) ?? undefined
+    v.borderline = borderlineReason(v.vocals, cal.thresholdDb, v.features)
+  }
+  const borderline = verdicts.filter((v) => v.borderline).sort((a, b) => b.fit - a.fit)
+  save('borderline.json', borderline.map((v) => ({ uri: v.uri, artist: v.artist, title: v.title, fit: v.fit, why: v.borderline, vocals: v.vocals, instrumentalness: v.features?.instrumentalness })))
+  log(`borderline (kept out, listed apart): ${borderline.length}`)
   for (const v of verdicts) if (!v.reject && !v.vocals) v.reject = 'not audio-checked (enough songs passed before it)'
   save('verdicts.json', verdicts.sort((a, b) => b.fit - a.fit))
   log(`verdicts: ${verdicts.filter((v) => !v.reject).length} pass every check`)
@@ -400,6 +426,7 @@ function report(): void {
     `# ${PLAYLIST_NAME}: report`, '', `Built ${new Date().toISOString()}.`, '',
     '## Taste profile (from Liked Songs)', '',
     `- ${p.likes} liked songs; ReccoBeats had features for ${p.withFeatures}. ${(p.instrumentalShare * 100).toFixed(0)}% of those score as instrumental (≥ 0.8).`,
+    `- Taken as taste: ${p.tasteLikes} instrumental likes. Sung likes, and likes ReccoBeats does not know, are left out of the figures below and of the discovery seeds, since this playlist is for working to.`,
     `- Tempo ${fmt(f.tempo, 0)} BPM; energy ${fmt(f.energy)}; danceability ${fmt(f.danceability)}; valence ${fmt(f.valence)}; acousticness ${fmt(f.acousticness)}; loudness ${fmt(f.loudness, 1)} dB; instrumentalness ${fmt(f.instrumentalness)}; speechiness ${fmt(f.speechiness)}.`,
     `- Styles: ${Object.entries(p.tags).slice(0, 12).map(([t, w]) => `${t} ${(w * 100).toFixed(0)}%`).join(', ')}.`,
     `- Most-liked artists: ${p.topArtists.slice(0, 12).map((a) => `${a.name} (${a.songs})`).join(', ')}.`, '',
@@ -412,6 +439,11 @@ function report(): void {
     `- Instrumental likes kept: ${cal.instrumentalRight}/${cal.instrumental.length}; sung songs caught: ${cal.vocalRight}/${cal.vocal.length}.`,
     ...cal.vocal.filter((v) => v.p90Db <= cal.thresholdDb).map((v) => `  - missed (sung, below threshold): ${v.song} at ${v.p90Db.toFixed(1)} dB`),
     ...cal.instrumental.filter((v) => v.p90Db > cal.thresholdDb).map((v) => `  - lost (instrumental like, above threshold): ${v.song} at ${v.p90Db.toFixed(1)} dB`), '',
+    '## Borderline: kept out, for a relaxed "no distracting vocals" version', '',
+    ...(existsSync(file('borderline.json'))
+      ? load<{ artist: string; title: string; why: string }[]>('borderline.json').slice(0, 60).map((b) => `- ${b.artist} – ${b.title}: ${b.why}`)
+      : ['- none recorded']),
+    '', `All of them, with their numbers: borderline.json.`, '',
     '## Known weaknesses', '',
     '- "Heard" is best effort: Spotify gives no full listening history, only Liked Songs, your own playlists, the last 50 plays and what Spaceterm has logged since today.',
     '- The audio check hears only a 30-second preview, so a voice elsewhere in a song can slip through. ReccoBeats and artist tags cover the whole song but are coarser.',

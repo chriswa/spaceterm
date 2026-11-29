@@ -199,3 +199,41 @@ export function capPerArtist<T extends { artist: string }>(songs: T[], perArtist
     return true
   })
 }
+
+/**
+ * Whether a liked song counts as taste for an instrumental, work-music
+ * playlist. Likes with prominent vocals are left out of the profile and the
+ * seeds, so a sung favourite cannot pull discovery toward sung music. A like
+ * with no features is left out too: nothing says it is instrumental.
+ */
+export const TASTE_MIN_INSTRUMENTALNESS = 0.5
+export const TASTE_MAX_SPEECHINESS = 0.1
+
+export function countsAsTaste(title: string, f: Features | undefined): boolean {
+  return !!f && !titleReject(title) && f.instrumentalness >= TASTE_MIN_INSTRUMENTALNESS && f.speechiness <= TASTE_MAX_SPEECHINESS
+}
+
+/** How far above the threshold a vocal stem may sit and still be "quiet", in dB. */
+export const BORDERLINE_MARGIN_DB = 6
+/** How far a single second may rise above the threshold, in a song otherwise below it, before it is a "brief" vocal. */
+export const BRIEF_VOCAL_DB = 3
+
+/**
+ * Why a song is borderline for a relaxed, "no distracting vocals" version of
+ * the playlist, or undefined. Borderline songs are kept out of the strict
+ * playlist and listed apart:
+ * - a vocal stem above the threshold, but within BORDERLINE_MARGIN_DB of it (quiet);
+ * - a vocal stem below it for most of the preview with one loud moment (brief);
+ * - ReccoBeats calling it partly vocal but not speech, as wordless vocal
+ *   textures often are, when the preview's stem is not clearly sung.
+ */
+export function borderlineReason(m: VocalMeasure | undefined, thresholdDb: number, f: Features | undefined): string | undefined {
+  if (!m) return undefined
+  if (m.p90Db > thresholdDb + BORDERLINE_MARGIN_DB) return undefined
+  if (m.p90Db > thresholdDb) return `quiet vocal stem: ${m.p90Db.toFixed(1)} dB (90th pct), threshold ${thresholdDb.toFixed(1)} dB`
+  if (m.maxDb > thresholdDb + BRIEF_VOCAL_DB) return `brief vocal: loudest second ${m.maxDb.toFixed(1)} dB, 90th pct ${m.p90Db.toFixed(1)} dB`
+  if (f && f.instrumentalness < MIN_INSTRUMENTALNESS && f.speechiness <= MAX_SPEECHINESS) {
+    return `wordless or light vocals? instrumentalness ${f.instrumentalness.toFixed(2)}, stem ${m.p90Db.toFixed(1)} dB`
+  }
+  return undefined
+}

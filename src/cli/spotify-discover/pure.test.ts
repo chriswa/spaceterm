@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  audioReject, calibrate, capPerArtist, featureFit, featureReject, fitScore, HeardSet, normTitle, songKey, spread, tagReject, tagSimilarity, titleReject,
+  audioReject, borderlineReason, calibrate, capPerArtist, countsAsTaste, featureFit, featureReject, fitScore, HeardSet, normTitle, songKey, spread, tagReject, tagSimilarity, titleReject,
   type Features,
 } from './pure'
 
@@ -75,5 +75,23 @@ describe('spotify-discover pure parts', () => {
   it('keeps at most a few songs per artist, best first', () => {
     const songs = [{ artist: 'A', n: 1 }, { artist: 'a', n: 2 }, { artist: 'B', n: 3 }, { artist: 'A', n: 4 }]
     expect(capPerArtist(songs, 2).map((s) => s.n)).toEqual([1, 2, 3])
+  })
+
+  it('takes only instrumental likes as taste, never sung ones or ones with no features', () => {
+    expect(countsAsTaste('Focus', FEATURES)).toBe(true)
+    expect(countsAsTaste('Focus', { ...FEATURES, instrumentalness: 0.1 })).toBe(false)
+    expect(countsAsTaste('Focus', { ...FEATURES, speechiness: 0.3 })).toBe(false)
+    expect(countsAsTaste('Levels (feat. Etta James)', FEATURES)).toBe(false)
+    expect(countsAsTaste('Focus', undefined)).toBe(false)
+  })
+
+  it('sets quiet, brief and wordless vocals apart as borderline, never clearly sung or clean songs', () => {
+    const t = -20
+    expect(borderlineReason({ p90Db: -30, maxDb: -25 }, t, FEATURES)).toBeUndefined()
+    expect(borderlineReason({ p90Db: -17, maxDb: -10 }, t, FEATURES)).toMatch(/quiet/)
+    expect(borderlineReason({ p90Db: -5, maxDb: -2 }, t, FEATURES)).toBeUndefined()
+    expect(borderlineReason({ p90Db: -30, maxDb: -12 }, t, FEATURES)).toMatch(/brief/)
+    expect(borderlineReason({ p90Db: -30, maxDb: -25 }, t, { ...FEATURES, instrumentalness: 0.6 })).toMatch(/wordless/)
+    expect(borderlineReason(undefined, t, FEATURES)).toBeUndefined()
   })
 })
