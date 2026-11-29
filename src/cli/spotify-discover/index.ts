@@ -14,18 +14,24 @@
  * is cached there, so a rerun is cheap. A song passes only if no check finds a
  * voice: its title, its artist's tags, ReccoBeats' features, and Demucs on its
  * 30-second Deezer preview, whose threshold is calibrated on known songs.
+ *
+ * Suggestions are found on Spotify through ListenBrainz Labs and ReccoBeats,
+ * not Spotify's search, which rate-limited this app for 21 hours after a few
+ * thousand lookups (2026-11-29). Search is a capped last resort, and a long
+ * 429 from any source stops it until the time in rate-limits.json. Each step
+ * can be killed and rerun: resolved.json and vocals.json keep its progress.
  */
 import { execFile } from 'child_process'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
 import { SOCKET_DIR } from '../../shared/protocol'
 import { TasteStore } from '../../server/spotify/taste'
-import { CachedHttp } from './http'
+import { CachedHttp, RateLimited } from './http'
 import {
   audioReject, borderlineReason, calibrate, capPerArtist, countsAsTaste, featureFit, featureReject, FIT_FEATURES, fitScore, HeardSet, songKey, spread, tagReject,
-  tagSimilarity, titleReject, type Features, type FitFeature, type Spread, type VocalMeasure,
+  tagSimilarity, titleReject, needLabs, needSearch, waitWords, type Features, type FitFeature, type Resolution, type Spread, type VocalMeasure,
 } from './pure'
-import { deezerByIsrc, deezerSearch, LastFm, ListenBrainz, reccoFeatures, SpotifyClient, type SpotifyTrack } from './sources'
+import { deezerByIsrc, deezerSearch, LastFm, ListenBrainz, reccoFeatures, reccoTracks, SpotifyClient, type SpotifyTrack } from './sources'
 
 const DIR = join(SOCKET_DIR, 'spotify-discovery')
 const PREVIEWS = join(DIR, 'previews')
@@ -36,7 +42,7 @@ const PLAYLIST_SIZE = 200
 const PER_ARTIST = 3
 
 mkdirSync(PREVIEWS, { recursive: true })
-const http = new CachedHttp(join(DIR, 'http-cache'))
+const http = new CachedHttp(join(DIR, 'http-cache'), join(DIR, 'rate-limits.json'))
 const spotify = new SpotifyClient(http)
 const lastfm = new LastFm(http)
 const lb = new ListenBrainz(http)
@@ -211,20 +217,92 @@ async function discover(): Promise<void> {
     .filter((s) => !heardSongs.has({ artist: s.artist, title: s.title }) && !titleReject(s.title))
     .sort((a, b) => b.score * b.sources.length - a.score * a.sources.length)
     .slice(0, 2800)
+  const found = await resolve(ranked)
   const candidates: Candidate[] = []
   const seen = new Set<string>()
-  let n = 0
   for (const s of ranked) {
-    if (++n % 200 === 0) log(`resolving on Spotify: ${n}/${ranked.length}, found ${candidates.length}`)
-    const t = await spotify.find(s.artist, s.title)
-    if (!t || seen.has(t.id)) continue
-    seen.add(t.id)
-    const song = toSong(t)
+    const song = found.get(songKey(s.artist, s.title))
+    if (!song || seen.has(song.id)) continue
+    seen.add(song.id)
     if (heardSongs.has(song)) continue
     candidates.push({ ...song, score: s.score, sources: s.sources })
   }
   save('candidates.json', candidates)
   log(`candidates on Spotify, unheard: ${candidates.length}`)
+}
+
+// ---------------------------------------------------------------- resolve
+
+/** Spotify searches one run may make, as a last resort after ListenBrainz Labs. */
+const SEARCH_BUDGET = 150
+let searchesLeft = SEARCH_BUDGET
+/** Songs per Labs request. */
+const LABS_BATCH = 25
+const RESOLVED = 'resolved.json'
+
+/**
+ * Spotify songs for suggestions named by artist and title, keyed by songKey.
+ * ListenBrainz Labs names the Spotify ID and ReccoBeats describes the track,
+ * so Spotify itself is not asked; Spotify search is a capped last resort for
+ * what Labs does not know. Progress is saved to resolved.json as it goes, so
+ * a killed run carries on where it stopped.
+ */
+async function resolve(wanted: { artist: string; title: string }[]): Promise<Map<string, Song>> {
+  const state: Record<string, Resolution<Song>> = existsSync(file(RESOLVED)) ? load(RESOLVED) : {}
+  const byKey = new Map(wanted.map((w) => [songKey(w.artist, w.title), w]))
+  const keys = [...byKey.keys()]
+
+  const forLabs = needLabs(keys, state)
+  for (let i = 0; i < forLabs.length; i += LABS_BATCH) {
+    const batch = forLabs.slice(i, i + LABS_BATCH)
+    const ids = await lb.spotifyIds(batch.map((k) => byKey.get(k)!))
+    const meta = await reccoTracks(http, [...new Set(ids.values())])
+    for (const key of batch) {
+      const id = ids.get(key)
+      if (!id) {
+        state[key] = { ...state[key], labs: 'miss' }
+        continue
+      }
+      const w = byKey.get(key)!
+      const m = meta.get(id)
+      state[key] = {
+        ...state[key], labs: 'hit',
+        song: {
+          id, uri: `spotify:track:${id}`, title: m?.title ?? w.title, artist: m?.artists[0] ?? w.artist, artists: m?.artists ?? [w.artist],
+          isrc: m?.isrc, durationMs: m?.durationMs ?? 0,
+        },
+      }
+    }
+    save(RESOLVED, state)
+    if ((i / LABS_BATCH) % 10 === 9 || i + LABS_BATCH >= forLabs.length) {
+      log(`ListenBrainz Labs: ${Math.min(i + LABS_BATCH, forLabs.length)}/${forLabs.length} asked, ${keys.filter((k) => state[k]?.song).length} found so far`)
+    }
+  }
+
+  const until = http.limitedUntil('api.spotify.com/search')
+  const forSearch = needSearch(keys, state, until ? 0 : searchesLeft)
+  if (until) log(`Spotify search is rate-limited for another ${waitWords(until - Date.now())}; skipping it this run`)
+  let searched = 0
+  for (const key of forSearch) {
+    const w = byKey.get(key)!
+    let t: SpotifyTrack | undefined
+    try {
+      t = await spotify.find(w.artist, w.title)
+    } catch (err) {
+      if (!(err instanceof RateLimited)) throw err
+      log(`Spotify search stopped: ${err.message}; the rest waits for a later run`)
+      break
+    }
+    searchesLeft--
+    state[key] = { ...state[key], search: t ? 'hit' : 'miss', ...(t ? { song: toSong(t) } : {}) }
+    if (++searched % 10 === 0) save(RESOLVED, state)
+  }
+  save(RESOLVED, state)
+  if (forSearch.length) log(`Spotify search: ${searched} asked, budget left ${searchesLeft}`)
+  const out = new Map<string, Song>()
+  for (const k of keys) if (state[k]?.song) out.set(k, state[k].song!)
+  log(`found ${out.size} of ${keys.length}; ${keys.filter((k) => state[k]?.labs === 'miss' && !state[k]?.search).length} left for search in a later run`)
+  return out
 }
 
 // ---------------------------------------------------------------- analyse
@@ -285,6 +363,8 @@ async function measure(songs: Song[]): Promise<Map<string, VocalMeasure | null>>
     }
     jobs.push({ id: s.id, wav })
   }
+  // Songs with no preview are settled now, so a killed run does not ask Deezer about them again.
+  writeFileSync(cachePath, JSON.stringify(cache))
   for (let i = 0; i < jobs.length; i += 60) {
     const batch = jobs.slice(i, i + 60)
     const jobsFile = join(DIR, 'vocal-jobs.json')
@@ -317,11 +397,8 @@ async function calibration(): Promise<Calibration> {
   const inst = likes.filter((s) => (lf[s.id]?.instrumentalness ?? 0) >= 0.9 && (lf[s.id]?.speechiness ?? 1) <= 0.06 && !titleReject(s.title))
   const instPick = inst.filter((_, i) => i % Math.max(1, Math.floor(inst.length / 24)) === 0).slice(0, 24)
   const vocalLikes = likes.filter((s) => lf[s.id] && lf[s.id].instrumentalness < 0.05).slice(0, 10)
-  const vocalKnown: Song[] = []
-  for (const [a, t] of KNOWN_VOCAL) {
-    const found = await spotify.find(a, t)
-    if (found) vocalKnown.push(toSong(found))
-  }
+  const known = await resolve(KNOWN_VOCAL.map(([artist, title]) => ({ artist, title })))
+  const vocalKnown = [...known.values()]
   const vocalPick = [...vocalLikes, ...vocalKnown].slice(0, 24)
   const m = await measure([...instPick, ...vocalPick])
   const name = (s: Song) => `${s.artist} – ${s.title}`

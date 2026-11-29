@@ -3,7 +3,7 @@ import { join } from 'path'
 import { SOCKET_DIR } from '../../shared/protocol'
 import { fileTokenStore, SpotifyAuth } from '../../server/spotify/auth'
 import { CachedHttp } from './http'
-import { normArtist, normTitle, type Features } from './pure'
+import { normArtist, normTitle, songKey, type Features } from './pure'
 
 /** The outside services spotify-discover asks, each a thin client over CachedHttp. */
 
@@ -67,6 +67,31 @@ export class SpotifyClient {
     return items.find((t) => t.artists.some((a) => normArtist(a.name) === wantArtist) && normTitle(t.name) === wantTitle) ??
       items.find((t) => t.artists.some((a) => normArtist(a.name) === wantArtist) && normTitle(t.name).startsWith(wantTitle))
   }
+}
+
+/** A Spotify track as ReccoBeats describes it: enough to stand in for Spotify's own metadata. */
+export interface ReccoTrack {
+  id: string
+  title: string
+  artists: string[]
+  durationMs: number
+  isrc?: string
+}
+
+/** ReccoBeats' track metadata, by Spotify ID, 40 at a time, so finding a song never needs Spotify's rate-limited API. */
+export async function reccoTracks(http: CachedHttp, ids: string[]): Promise<Map<string, ReccoTrack>> {
+  const out = new Map<string, ReccoTrack>()
+  for (let i = 0; i < ids.length; i += 40) {
+    const chunk = ids.slice(i, i + 40)
+    const res = await http.json<{ content: { trackTitle: string; artists: { name: string }[]; durationMs: number; isrc?: string | null; href: string }[] }>(
+      `https://api.reccobeats.com/v1/track?ids=${chunk.join(',')}`, { okStatuses: [400, 404] },
+    )
+    for (const t of res?.content ?? []) {
+      const id = /track\/([A-Za-z0-9]+)/.exec(t.href)?.[1]
+      if (id) out.set(id, { id, title: t.trackTitle, artists: t.artists.map((a) => a.name), durationMs: t.durationMs, isrc: t.isrc?.toUpperCase() ?? undefined })
+    }
+  }
+  return out
 }
 
 interface ReccoItem extends Features {
@@ -139,6 +164,28 @@ export class ListenBrainz {
       { headers: { Authorization: `Token ${this.token}` }, okStatuses: [400, 404] },
     )
     return (j?.payload?.jspf?.playlist?.track ?? []).map((t) => ({ artist: t.creator, title: t.title }))
+  }
+
+  /**
+   * Spotify track IDs for songs named by artist and title, from ListenBrainz
+   * Labs' metadata index, many in one request and without touching Spotify.
+   * Keyed by songKey; songs it does not know are left out.
+   */
+  async spotifyIds(songs: { artist: string; title: string }[]): Promise<Map<string, string>> {
+    const out = new Map<string, string>()
+    if (!songs.length) return out
+    const answers = await this.http.json<{ artist_name: string; track_name: string; spotify_track_ids?: string[] }[]>(
+      'https://labs.api.listenbrainz.org/spotify-id-from-metadata/json',
+      {
+        method: 'POST', cache: true, headers: { 'Content-Type': 'application/json' }, okStatuses: [400, 404],
+        body: JSON.stringify(songs.map((s) => ({ artist_name: s.artist, release_name: '', track_name: s.title }))),
+      },
+    )
+    for (const a of answers ?? []) {
+      const id = a.spotify_track_ids?.[0]
+      if (id) out.set(songKey(a.artist_name, a.track_name), id)
+    }
+    return out
   }
 }
 

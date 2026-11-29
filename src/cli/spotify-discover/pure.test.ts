@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
-  audioReject, borderlineReason, calibrate, capPerArtist, countsAsTaste, featureFit, featureReject, fitScore, HeardSet, normTitle, songKey, spread, tagReject, tagSimilarity, titleReject,
+  audioReject, borderlineReason, calibrate, needLabs, needSearch, rateKey, retryPlan, waitWords, capPerArtist, countsAsTaste, featureFit, featureReject, fitScore, HeardSet, normTitle, songKey, spread, tagReject, tagSimilarity, titleReject,
   type Features,
 } from './pure'
 
@@ -93,5 +93,36 @@ describe('spotify-discover pure parts', () => {
     expect(borderlineReason({ p90Db: -30, maxDb: -12 }, t, FEATURES)).toMatch(/brief/)
     expect(borderlineReason({ p90Db: -30, maxDb: -25 }, t, { ...FEATURES, instrumentalness: 0.6 })).toMatch(/wordless/)
     expect(borderlineReason(undefined, t, FEATURES)).toBeUndefined()
+  })
+
+  it('keeps Spotify search under its own rate limit, apart from the rest of the API', () => {
+    expect(rateKey('https://api.spotify.com/v1/search?q=x&type=track')).toBe('api.spotify.com/search')
+    expect(rateKey('https://api.spotify.com/v1/me/tracks?limit=50')).toBe('api.spotify.com')
+    expect(rateKey('https://labs.api.listenbrainz.org/spotify-id-from-metadata/json')).toBe('labs.api.listenbrainz.org')
+  })
+
+  it('stops a source on a long Retry-After instead of sleeping it out, and never waits more than a minute', () => {
+    const now = 1_000_000
+    expect(retryPlan(429, '75783', 0, now)).toEqual({ kind: 'stop', notBefore: now + 75_783_000 })
+    expect(retryPlan(429, '5', 0, now)).toEqual({ kind: 'wait', ms: 5000 })
+    expect(retryPlan(429, null, 0, now)).toEqual({ kind: 'wait', ms: 2000 })
+    expect(retryPlan(503, null, 5, now)).toEqual({ kind: 'wait', ms: 60_000 })
+    expect(retryPlan(503, null, 6, now)).toEqual({ kind: 'fail' })
+    expect(retryPlan(429, null, 6, now)).toEqual({ kind: 'stop', notBefore: now + 15 * 60_000 })
+  })
+
+  it('asks Labs only about unasked songs, and searches only what Labs missed, within the budget', () => {
+    const state = { a: { labs: 'hit' as const, song: 1 }, b: { labs: 'miss' as const }, c: { labs: 'miss' as const, search: 'miss' as const }, d: { labs: 'miss' as const } }
+    const keys = ['a', 'b', 'c', 'd', 'e']
+    expect(needLabs(keys, state)).toEqual(['e'])
+    expect(needSearch(keys, state, 10)).toEqual(['b', 'd'])
+    expect(needSearch(keys, state, 1)).toEqual(['b'])
+    expect(needSearch(keys, state, 0)).toEqual([])
+  })
+
+  it('says how long a limit lasts in hours and minutes', () => {
+    expect(waitWords(75_783_000)).toBe('21 h 4 min')
+    expect(waitWords(4 * 60_000)).toBe('4 min')
+    expect(waitWords(3_600_000)).toBe('1 h')
   })
 })

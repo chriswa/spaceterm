@@ -1,17 +1,24 @@
 import { createHash } from 'crypto'
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'fs'
 import { join } from 'path'
+import { rateKey, retryPlan, waitWords } from './pure'
 
 /**
  * Every outside request spotify-discover makes, cached on disk and paced per
  * host, so a rerun (or next week's refinement) asks each service only for
  * what it has not answered before.
+ *
+ * A 429 asking for more than a minute's rest stops that source at once: the
+ * limit's end is kept in a small state file, and until then every request to
+ * it throws RateLimited without being sent, in this run and later ones. A run
+ * never sleeps out a long Retry-After.
  */
 
 export const USER_AGENT = 'spaceterm-spotify-discover/0.1 (personal playlist tool)'
 
-/** Least gap between two requests to a host, in ms. MusicBrainz and ListenBrainz ask for one a second. */
+/** Least gap between two requests against one rate limit (see rateKey), in ms. MusicBrainz and ListenBrainz ask for one a second. */
 const GAP_MS: Record<string, number> = {
+  'api.spotify.com/search': 2000,
   'musicbrainz.org': 1100,
   'api.listenbrainz.org': 1100,
   'labs.api.listenbrainz.org': 1100,
@@ -22,6 +29,13 @@ const GAP_MS: Record<string, number> = {
 }
 
 const sleep = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms))
+
+/** A source that asked to be left alone for longer than a run should wait. */
+export class RateLimited extends Error {
+  constructor(readonly key: string, readonly notBefore: number) {
+    super(`${key} is rate-limited for another ${waitWords(notBefore - Date.now())}`)
+  }
+}
 
 export interface FetchOptions {
   method?: string
@@ -38,8 +52,29 @@ export class CachedHttp {
   requests = 0
   hits = 0
 
-  constructor(private readonly dir: string) {
+  /** `limitsFile`: where each rate limit's end (epoch ms) is kept between runs. */
+  constructor(private readonly dir: string, private readonly limitsFile: string) {
     mkdirSync(dir, { recursive: true })
+  }
+
+  private limits(): Record<string, number> {
+    if (!existsSync(this.limitsFile)) return {}
+    try {
+      return JSON.parse(readFileSync(this.limitsFile, 'utf8')) as Record<string, number>
+    } catch {
+      return {}
+    }
+  }
+
+  /** When the limit `key` lifts (epoch ms), or undefined when it is not limited. */
+  limitedUntil(key: string): number | undefined {
+    const until = this.limits()[key]
+    return until && until > Date.now() ? until : undefined
+  }
+
+  private limit(key: string, notBefore: number): never {
+    writeFileSync(this.limitsFile, JSON.stringify({ ...this.limits(), [key]: notBefore }, null, 2) + '\n')
+    throw new RateLimited(key, notBefore)
   }
 
   private path(key: string): string {
@@ -60,7 +95,9 @@ export class CachedHttp {
       const saved = JSON.parse(readFileSync(file, 'utf8')) as { status: number; body: T | null }
       return saved.status === 200 ? saved.body ?? undefined : undefined
     }
-    const host = new URL(url).hostname
+    const host = rateKey(url)
+    const until = this.limitedUntil(host)
+    if (until) throw new RateLimited(host, until)
     for (let attempt = 0; ; attempt++) {
       const gap = GAP_MS[host] ?? 300
       const wait = (this.last.get(host) ?? 0) + gap - Date.now()
@@ -75,9 +112,10 @@ export class CachedHttp {
         throw err
       }
       if (res.status === 429 || res.status >= 500) {
-        if (attempt >= 6) throw new Error(`${host} answered ${res.status} after ${attempt + 1} tries: ${url}`)
-        const after = Number(res.headers.get('Retry-After'))
-        await sleep(Math.max(Number.isFinite(after) && after > 0 ? after * 1000 : 0, 2000 * 2 ** attempt))
+        const plan = retryPlan(res.status, res.headers.get('Retry-After'), attempt, Date.now())
+        if (plan.kind === 'stop') this.limit(host, plan.notBefore)
+        if (plan.kind === 'fail') throw new Error(`${host} answered ${res.status} after ${attempt + 1} tries: ${url}`)
+        await sleep(plan.ms)
         continue
       }
       const text = await res.text()

@@ -237,3 +237,58 @@ export function borderlineReason(m: VocalMeasure | undefined, thresholdDb: numbe
   }
   return undefined
 }
+
+// ---------------------------------------------------------------- rate limits and resolution
+
+/**
+ * Which rate limit a request counts against. Spotify limits its search apart
+ * from the rest of the Web API: on 2026-11-29 /search answered 429 with
+ * Retry-After 75783 s (about 21 hours) while the player calls kept working.
+ */
+export function rateKey(url: string): string {
+  const u = new URL(url)
+  return u.hostname === 'api.spotify.com' && u.pathname.startsWith('/v1/search') ? 'api.spotify.com/search' : u.hostname
+}
+
+/** The longest Retry-After a run waits out; anything longer stops that source until then. */
+export const MAX_RETRY_WAIT_S = 60
+
+export type RetryPlan =
+  | { kind: 'wait'; ms: number }
+  /** Leave this source alone until `notBefore` (epoch ms), in this run and the next. */
+  | { kind: 'stop'; notBefore: number }
+  | { kind: 'fail' }
+
+/** What to do after a 429 or 5xx on try number `attempt` (from 0). Never plans a wait longer than MAX_RETRY_WAIT_S. */
+export function retryPlan(status: number, retryAfter: string | null, attempt: number, now: number): RetryPlan {
+  const after = retryAfter === null ? NaN : Number(retryAfter)
+  const said = Number.isFinite(after) && after > 0
+  if (status === 429 && said && after > MAX_RETRY_WAIT_S) return { kind: 'stop', notBefore: now + after * 1000 }
+  if (attempt >= 6) return status === 429 ? { kind: 'stop', notBefore: now + 15 * 60_000 } : { kind: 'fail' }
+  return { kind: 'wait', ms: Math.min(MAX_RETRY_WAIT_S * 1000, Math.max(said ? after * 1000 : 0, 2000 * 2 ** attempt)) }
+}
+
+/** How far a suggestion has got towards a Spotify ID, kept in resolved.json so a killed run carries on. */
+export interface Resolution<S> {
+  /** ListenBrainz Labs' answer: it named a Spotify track, or it did not. */
+  labs?: 'hit' | 'miss'
+  /** Spotify search's answer, asked only after Labs missed. */
+  search?: 'hit' | 'miss'
+  song?: S
+}
+
+/** Suggestions Labs has not been asked about yet, in order. */
+export function needLabs<S>(keys: readonly string[], state: Record<string, Resolution<S>>): string[] {
+  return keys.filter((k) => !state[k]?.labs && !state[k]?.song)
+}
+
+/** Suggestions Labs missed and search has not tried, in order, at most `budget`. */
+export function needSearch<S>(keys: readonly string[], state: Record<string, Resolution<S>>, budget: number): string[] {
+  return keys.filter((k) => state[k]?.labs === 'miss' && !state[k]?.search && !state[k]?.song).slice(0, Math.max(0, budget))
+}
+
+/** Hours and minutes in words, for when a limit lifts: "21 h 3 min", "4 min". */
+export function waitWords(ms: number): string {
+  const min = Math.max(1, Math.ceil(ms / 60_000))
+  return min < 60 ? `${min} min` : `${Math.floor(min / 60)} h${min % 60 ? ` ${min % 60} min` : ''}`
+}

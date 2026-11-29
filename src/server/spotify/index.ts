@@ -39,6 +39,14 @@ export const API_BASE = 'https://api.spotify.com/v1'
 const SETTLE_POLLS = 8
 const SETTLE_DELAY_MS = 200
 const MAX_RETRY_AFTER_S = 3
+
+/** A Retry-After in words a person would say: "about 21 hours", "about 4 minutes". */
+export function retryWords(seconds: number): string {
+  if (seconds < 90) return `about ${Math.max(1, Math.round(seconds))} seconds`
+  if (seconds < 90 * 60) return `about ${Math.round(seconds / 60)} minutes`
+  const hours = Math.round(seconds / 3600)
+  return `about ${hours} hour${hours === 1 ? '' : 's'}`
+}
 /** How long to wait for this Mac's Spotify app to be listed after launching it. */
 const LAUNCH_POLLS = 20
 const LAUNCH_POLL_MS = 500
@@ -560,6 +568,11 @@ export class Spotify {
     if (err.status === 403 && /premium/i.test(err.reason)) return 'Spotify says this needs Premium.'
     if (err.status === 403 && /scope/i.test(err.reason)) return `${err.message}. The sign-in lacks a permission; sign in again with "npm run spotify -- login".`
     if (err.status === 404) return `${err.message}. No device is active: name one with --on, or ask the user to open Spotify.`
+    if (err.status === 429) {
+      return err.retryAfterS
+        ? `Spotify is rate-limiting this app and asked to be left alone for ${retryWords(err.retryAfterS)}; try again after that. Playback commands may still work.`
+        : 'Spotify is rate-limiting this app for now; try again in a few minutes.'
+    }
     return err.message
   }
 

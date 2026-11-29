@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { SCOPES, type SpotifyTokens, type TokenStore } from './auth'
-import { commandKind, memoryTasteFiles, Spotify } from './index'
+import { commandKind, memoryTasteFiles, retryWords, Spotify } from './index'
 import { TasteStore } from './taste'
 
 interface FakeDevice {
@@ -42,6 +42,8 @@ function fakeSpotify(opts: { liked?: string[];
   progress?: number
   /** Which of TRACKS is playing. */
   track?: number
+  /** Search answers 429 with this Retry-After, in seconds, as it did for a day on 2026-11-29. */
+  searchRetryAfter?: number
 } = {}) {
   const devices = (opts.devices ?? [MAC, PHONE]).map((d) => ({ ...d }))
   let active = opts.active === undefined ? 'mac' : opts.active
@@ -129,6 +131,9 @@ function fakeSpotify(opts: { liked?: string[];
         return json({ items: PLAYLISTS.slice(offset, offset + limit), next: offset + limit < PLAYLISTS.length ? 'more' : null })
       }
       case 'GET /v1/search': {
+        if (opts.searchRetryAfter !== undefined) {
+          return new Response(JSON.stringify({ error: { status: 429, message: 'API rate limit exceeded' } }), { status: 429, headers: { 'Retry-After': String(opts.searchRetryAfter), 'Content-Type': 'application/json' } })
+        }
         expect(Number(url.searchParams.get('limit'))).toBeLessThanOrEqual(10)
         const q = (url.searchParams.get('q') ?? '').toLowerCase()
         return json({ tracks: { items: TRACKS.filter((t) => q.split(' ').some((w) => t.name.toLowerCase().includes(w))) } })
@@ -312,6 +317,15 @@ describe('Spotify', () => {
     expect(await s.spotify.run('play --song "brightside killers"', { here: 'mac' })).toBe('Playing: "Mr. Brightside" by The Killers, on Chris\'s iPhone (Smartphone), at 80% Spotify volume')
     expect(await s.spotify.run('play --song zzzz')).toBe('Spotify found no song for "zzzz".')
     expect(await s.spotify.run('play --song a --playlist b')).toContain('play takes --song or --playlist, not both')
+  })
+
+  it('says how long Spotify asked to be left alone when search is rate-limited, rather than a bare 429', async () => {
+    const s = fakeSpotify({ active: 'phone', searchRetryAfter: 75783 })
+    const answer = await s.spotify.run('play --song brightside')
+    expect(answer).toContain('rate-limiting this app and asked to be left alone for about 21 hours')
+    expect(answer).not.toContain('answered 429')
+    expect(retryWords(240)).toBe('about 4 minutes')
+    expect(retryWords(7200)).toBe('about 2 hours')
   })
 
   it('says to sign in again, without asking Spotify, when the sign-in lacks a scope', async () => {
