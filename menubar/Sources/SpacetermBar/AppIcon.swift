@@ -46,22 +46,12 @@ enum AppIcon {
             .draw(in: tileRect, angle: -90)
         // A soft violet glow behind the moon.
         NSGradient(colors: [rgb(0x8b5cf6).withAlphaComponent(0.35), rgb(0x8b5cf6).withAlphaComponent(0)])!
-            .draw(fromCenter: NSPoint(x: 430, y: 540), radius: 0,
-                  toCenter: NSPoint(x: 430, y: 540), radius: 380, options: [])
-        // A few fixed stars.
-        let stars: [(CGFloat, CGFloat, CGFloat, CGFloat)] = [
-            (235, 790, 7, 0.9), (330, 860, 4, 0.6), (790, 820, 6, 0.85), (850, 700, 3.5, 0.5),
-            (700, 880, 3, 0.5), (210, 610, 3.5, 0.45), (820, 250, 4.5, 0.55), (300, 230, 3, 0.4),
-            (600, 210, 5, 0.6), (880, 470, 3, 0.4),
-        ]
-        for (x, y, r, a) in stars {
-            NSColor.white.withAlphaComponent(a).setFill()
-            NSBezierPath(ovalIn: NSRect(x: x - r, y: y - r, width: 2 * r, height: 2 * r)).fill()
-        }
+            .draw(fromCenter: NSPoint(x: 446, y: 512), radius: 0,
+                  toCenter: NSPoint(x: 446, y: 512), radius: 440, options: [])
         NSGraphicsContext.restoreGraphicsState()
 
-        // The mark, centred on the tile at 28 px per design unit.
-        let s: CGFloat = 28
+        // The mark, centred on the tile at 33 px per design unit.
+        let s: CGFloat = 33
         let d = BarIcon.design
         let t = NSAffineTransform()
         t.translateX(by: (canvas - d.width * s) / 2, yBy: (canvas - d.height * s) / 2)
