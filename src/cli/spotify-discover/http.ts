@@ -119,12 +119,13 @@ export class CachedHttp {
         continue
       }
       const text = await res.text()
-      if (res.status === 200) {
+      // Any 2xx: creating a playlist answers 201 Created.
+      if (res.status >= 200 && res.status < 300) {
         let body: T
         try {
-          body = JSON.parse(text) as T
+          body = (text ? JSON.parse(text) : undefined) as T
         } catch {
-          throw new Error(`${host} answered 200 with non-JSON: ${text.slice(0, 120)}`)
+          throw new Error(`${host} answered ${res.status} with non-JSON: ${text.slice(0, 120)}`)
         }
         if (cache) writeFileSync(file, JSON.stringify({ status: 200, body }))
         return body
