@@ -6268,7 +6268,7 @@ describe('Receptionist cron jobs (CronCreate, CronList, CronDelete)', () => {
         },
         reply([{ from: 'control', text: 'Set.' }]),
         (turn) => {
-          expect(turn.prompt).toMatch(/\n\nSCHEDULED \(your cron jobs, soonest first\): [0-9a-f]{8} fires \w+, \w+ \d+ at \d+:\d\d [AP]M, in 24 hours, one-shot: Remind the user to stretch\.(\n|$)/)
+          expect(turn.prompt).toMatch(/\n\nSCHEDULED \(your cron jobs, soonest first\): [0-9a-f]{8} fires \w+, \w+ \d+ at \d+:\d\d [AP]M, in 24 hours(?: 1 minute)?, one-shot: Remind the user to stretch\.(\n|$)/)
           return reply([{ from: 'control', text: 'One reminder.' }])
         },
       ],

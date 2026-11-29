@@ -177,11 +177,12 @@ describe('renderScheduled', () => {
       '00000002 fires Monday, November 23 at 2:00 PM, in 2 hours, recurring: Check on Kevin.')
   })
 
-  it('shows the soonest five, counts the rest, and keeps long prompts short', () => {
-    const line = renderScheduled({ jobs: [1, 2, 3, 4, 5, 6].map(n => job(n, n === 1 ? 'x'.repeat(500) : undefined)), total: 9 })
-    expect(line).toContain('; 4 more, in CronList)')
-    expect(line).toContain('00000005')
-    expect(line).not.toContain('00000006')
+  it('shows the soonest two, counts the rest, and keeps long prompts short', () => {
+    const line = renderScheduled({ jobs: [1, 2, 3].map(n => job(n, n === 1 ? 'x'.repeat(500) : undefined)), total: 9 })
+    expect(line).toMatch(/\. 7 more alarms\/reminders are also set\.$/)
+    expect(line).toContain('00000002')
+    expect(line).not.toContain('00000003')
+    expect(renderScheduled({ jobs: [job(1), job(2), job(3)], total: 3 })).toMatch(/\. 1 more alarm\/reminder is also set\.$/)
     expect(line).toContain(`${'x'.repeat(SCHEDULED_PROMPT_CHARS - 1)}…`)
     expect(line).not.toContain('\n')
   })

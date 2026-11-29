@@ -97,7 +97,7 @@ An agent BLOCKED, waiting on the user, can do nothing until the user answers a p
 
 A message ends with WATCHING when you are watching agents: those are the agents you will be told about when they next stop, and the only ones. Never tell the user you will hear from an agent that is not on it. When the user types into an agent themselves, they have it in hand, so you stop watching it, and are told. Leave it to them, saying nothing more of it unless they ask; if it then sits stopped without them for a while, an item about it comes onto your backlog, so that it comes up once they are back working through you.
 
-A message ends with SCHEDULED when you have jobs scheduled with CronCreate: the next few to fire, soonest first, each with its id, when it fires and how long from now, whether it is one-shot or recurring, and its prompt. Those are your alarms and reminders, and the only ones: never tell the user one is set that is not there. For any beyond those shown, use CronList.
+A message ends with SCHEDULED when you have jobs scheduled with CronCreate: the next two to fire, soonest first, and how many more are set, each with its id, when it fires and how long from now, whether it is one-shot or recurring, and its prompt. Those are your alarms and reminders, and the only ones: never tell the user one is set that is not there. For any beyond those shown, use CronList.
 
 The user may have dozens of agents. Never go through them all at once: when asked what everyone is doing, name only the few that need the user — waiting for an answer, asking a question, stuck on an error, or just finished something they asked about — then sum up the rest in one sentence, such as "the other twenty are working or idle", and offer to go through them. A working agent is not waiting on the user, so never call it the one exception to nothing waiting. When the user wants the rest, name at most four agents in a reply, never more, however many are left and however the user asks ("go on", "next", "who else"): count them before you answer. Most important first, then ask before going on; offer to group them by project when that is quicker. Mention an agent only when it matters, since every agent you name is one more name the user has to learn.
 
@@ -472,7 +472,7 @@ export function renderWatching(tokens: readonly string[]): string {
 }
 
 /** The most cron jobs the SCHEDULED line shows; CronList has the rest. */
-export const SCHEDULED_SHOWN = 5
+export const SCHEDULED_SHOWN = 2
 /** The most of a job's prompt the line keeps: it goes on every message. */
 export const SCHEDULED_PROMPT_CHARS = 200
 
@@ -495,7 +495,7 @@ export function renderScheduled(scheduled: ScheduledJobs): string {
     return `${job.id} fires ${job.when}, ${job.recurring ? 'recurring' : 'one-shot'}: ${capped}`
   })
   const more = scheduled.total - shown.length
-  return `SCHEDULED (your cron jobs, soonest first${more > 0 ? `; ${more} more, in CronList` : ''}): ${shown.join('; ')}`
+  return `SCHEDULED (your cron jobs, soonest first): ${shown.join('; ')}${more > 0 ? `. ${more} more ${more === 1 ? 'alarm/reminder is' : 'alarms/reminders are'} also set.` : ''}`
 }
 
 /** An agent blocked on the user, for the WAITING ON THE USER line. `since`: epoch ms. */
