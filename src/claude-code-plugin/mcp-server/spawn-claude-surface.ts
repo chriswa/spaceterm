@@ -13,7 +13,9 @@ const TIMEOUT_MS = 3000
 export const spawnClaudeSurfaceTool = defineTool({
   name: 'spawn_claude_surface',
   description:
-    'IMPORTANT: Only use this tool when the user explicitly uses the phrase "spawn claude surface" in their message. ' +
+    'IMPORTANT: Only use this tool when the exact phrase "spawn claude surface" appears in the instruction you are acting on. ' +
+    'That instruction may come from the user or from another agent or skill acting for them (for example a message ' +
+    'forwarded by an orchestrating agent); what matters is the explicit phrase, not who wrote it. The new surface starts in this session\'s working directory. ' +
     'The new surface will start a Claude Code session with the given prompt and title. ' +
     'This is fire-and-forget — you will not receive the new session\'s ID or be able to interact with it.',
   inputSchema: z.object({

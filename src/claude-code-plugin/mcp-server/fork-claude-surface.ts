@@ -13,7 +13,9 @@ const TIMEOUT_MS = 3000
 export const forkClaudeSurfaceTool = defineTool({
   name: 'fork_claude_surface',
   description:
-    'IMPORTANT: Only use this tool when the user explicitly uses the phrase "fork claude surface" in their message. ' +
+    'IMPORTANT: Only use this tool when the exact phrase "fork claude surface" appears in the instruction you are acting on. ' +
+    'That instruction may come from the user or from another agent or skill acting for them (for example a message ' +
+    'forwarded by an orchestrating agent); what matters is the explicit phrase, not who wrote it. ' +
     'Forks the current Claude session, creating a new terminal that inherits the full conversation history ' +
     'and receives the given prompt as its first new message. ' +
     'This is fire-and-forget — you will not receive the new session\'s ID or be able to interact with it.',
