@@ -330,8 +330,8 @@ export interface ReceptionistDeps {
   agentUsage(): Promise<string>
   /** The date and time where the Mac is, in words, with its zone. Rejects with why it could not read the clock: see current-time.ts. */
   currentTime(): Promise<string>
-  /** Run one `spotify` command line, such as "play --on phone", and say what happened: see spotify/index.ts. Never rejects. */
-  spotify(args: string): Promise<string>
+  /** Run one `earwig` command line, such as "volume 40", and say what happened: see earwig/index.ts. Never rejects. */
+  earwig(args: string): Promise<string>
   /**
    * The system volume of the device holding Control, read, or set to `set`
    * percent first, and said in a line for the model: see device-volume.ts.
@@ -2719,9 +2719,9 @@ export class Receptionist {
       }
       // Taken down by `stageReads`, with the turn it waits on.
       if (call.tool === 'mark_read') continue
-      if (call.tool === 'spotify') {
-        const line = await this.spotify(call.args)
-        // A look (status, devices, help) is for the model now; a change is confirmed with the actions.
+      if (call.tool === 'earwig') {
+        const line = await this.earwig(call.args)
+        // A look (status, help) is for the model now; a change is confirmed with the actions.
         if (isLookup(call)) results.push(line)
         else done.push(line)
         continue
@@ -2837,11 +2837,11 @@ export class Receptionist {
     }
   }
 
-  /** The spotify tool: its command line, and what Spotify said or did. */
-  private async spotify(args: string): Promise<string> {
-    const answer = await this.deps.spotify(args)
-    this.deps.log({ event: 'tool', tool: 'spotify', args, answer })
-    return `spotify ${args || '--help'}: ${answer}`
+  /** The earwig tool: its command line, and what Earwig said or did. */
+  private async earwig(args: string): Promise<string> {
+    const answer = await this.deps.earwig(args)
+    this.deps.log({ event: 'tool', tool: 'earwig', args, answer })
+    return `earwig ${args || '--help'}: ${answer}`
   }
 
   /**

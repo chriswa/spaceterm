@@ -7,7 +7,7 @@
  * keeps a turn near the API's own latency; the price is that the shape is
  * checked here instead of by the API.
  */
-import { commandKind } from '../spotify'
+import { commandKind } from '../earwig'
 import { interruptedWordStart, redactUnheard } from '../unheard'
 import { AGENT_TOKEN, stripBraces } from './agent-token'
 import type { VoiceGender } from './name-voice-table'
@@ -61,12 +61,12 @@ export type ToolCall = (
   | { tool: 'mark_read'; agent: string }
   /** `about` describes a particular item to take, rather than whichever matters most. */
   | { tool: 'backlog_next'; about?: string }
-  /** A command line for Spotify playback, such as "play --on phone"; "--help" lists them: see spotify/index.ts. */
-  | { tool: 'spotify'; args: string }
+  /** A command line for Earwig, the user's music player, such as "volume 40"; "--help" lists them: see earwig/index.ts. */
+  | { tool: 'earwig'; args: string }
   /**
    * The system volume of the device holding Control, the phone's or the
-   * Mac's: read it, or with `set`, a percentage, set it. Not Spotify's own
-   * volume, which is spotify's: see device-volume.ts.
+   * Mac's: read it, or with `set`, a percentage, set it. Not Earwig's own
+   * volume, which is earwig's: see device-volume.ts.
    */
   | { tool: 'device_volume'; set?: number }
   /**
@@ -113,8 +113,8 @@ export function letsGo(call: ToolCall): call is { tool: LetGoTool } {
 export function isLookup(call: ToolCall): boolean {
   return call.tool === 'read' || call.tool === 'recall' || call.tool === 'list_agents' || call.tool === 'list_nodes' || call.tool === 'agent_details' || call.tool === 'find_agent' || call.tool === 'nearby' ||
     call.tool === 'agent_usage' || call.tool === 'current_time' || call.tool === 'backlog_next' || call.tool === 'CronList' ||
-    // status, devices and help only look; play, pause and the rest change the music.
-    (call.tool === 'spotify' && commandKind(call.args) === 'lookup') ||
+    // status and help only look; play, pause and the rest change the music.
+    (call.tool === 'earwig' && commandKind(call.args) === 'lookup') ||
     // Reading the volume only looks; setting it is an action.
     (call.tool === 'device_volume' && call.set === undefined)
 }
@@ -166,7 +166,7 @@ export function actionHeadline(call: ToolCall): string {
     case 'restart_server': return 'RESTARTED THE SERVER'
     case 'refresh_clients': return 'REFRESHED EVERY PAGE'
     case 'install_phone_app': return 'STARTED INSTALLING THE IPHONE APP'
-    case 'spotify': return `SPOTIFY: ${call.args}`
+    case 'earwig': return `EARWIG: ${call.args}`
     case 'device_volume': return call.set === undefined ? 'READ THE DEVICE VOLUME' : `SET THE DEVICE VOLUME TO ${call.set}%`
     case 'CronCreate': return `SCHEDULED "${call.cron}"${call.recurring ? ' (recurring)' : ''}: ${call.prompt}`
     case 'CronDelete': return `DELETED SCHEDULED JOB ${call.id}`
@@ -223,7 +223,7 @@ const TOOL_NAMES: Record<ToolCall['tool'], true> = {
   spawn: true, rename_agent: true, recall: true, list_agents: true, list_nodes: true, agent_details: true, find_agent: true, nearby: true, agent_usage: true, current_time: true, force_user_camera: true,
   restart_server: true, refresh_clients: true, install_phone_app: true,
   backlog_add: true, backlog_next: true, mark_read: true,
-  spotify: true, device_volume: true,
+  earwig: true, device_volume: true,
   CronCreate: true, CronList: true, CronDelete: true, notify_user: true,
 }
 const TOOL_LIST = Object.keys(TOOL_NAMES).join(', ')
@@ -247,9 +247,9 @@ function parseToolCall(value: unknown): ToolCall {
   if (value.tool === 'agent_usage') return { tool: 'agent_usage' }
   if (value.tool === 'current_time') return { tool: 'current_time' }
   if ((LET_GO_TOOLS as readonly string[]).includes(value.tool)) return { tool: value.tool as LetGoTool }
-  if (value.tool === 'spotify') {
-    if (value.args !== undefined && typeof value.args !== 'string') throw new Error('"spotify" takes its command line as one string in "args", such as "play --on phone"; "--help" lists the commands')
-    return { tool: 'spotify', args: (value.args ?? '').trim() }
+  if (value.tool === 'earwig') {
+    if (value.args !== undefined && typeof value.args !== 'string') throw new Error('"earwig" takes its command line as one string in "args", such as "volume 40"; "--help" lists the commands')
+    return { tool: 'earwig', args: (value.args ?? '').trim() }
   }
   if (value.tool === 'device_volume') {
     if (value.set === undefined) return { tool: 'device_volume' }

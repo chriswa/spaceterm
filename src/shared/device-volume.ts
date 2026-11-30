@@ -1,5 +1,5 @@
 /**
- * A device's own system volume — the phone's or the Mac's, not Spotify's —
+ * A device's own system volume — the phone's or the Mac's, not Earwig's —
  * for Control's device_volume tool. See src/server/device-volume.ts.
  */
 export interface VolumeReading {

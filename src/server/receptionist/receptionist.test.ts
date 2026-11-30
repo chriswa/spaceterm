@@ -119,8 +119,8 @@ function harness(opts: {
   agentUsage?: string | Error
   /** What the Mac's clock reads, or the error reading it fails with. */
   currentTime?: string | Error
-  /** What Spotify answers every command line with. */
-  spotify?: string
+  /** What Earwig answers every command line with. */
+  earwig?: string
   /** What device_volume answers with, given what it was asked to set. */
   deviceVolume?: (set: number | undefined) => string
   /** Where Control speaks to begin with, in place of the recording fake. */
@@ -410,9 +410,9 @@ function harness(opts: {
       if (opts.currentTime instanceof Error) throw opts.currentTime
       return opts.currentTime ?? 'Sunday, November 15, 2026, 12:27 PM, in the Mac\'s time zone, America/Vancouver (MST, UTC-07:00)'
     },
-    spotify: async (args) => {
-      wire.push(`spotify ${args}`)
-      return opts.spotify ?? 'Playing: "Plaza" by Lyst, on Chris\'s iPhone (Smartphone), at 50% volume'
+    earwig: async (args) => {
+      wire.push(`earwig ${args}`)
+      return opts.earwig ?? 'Paused'
     },
     deviceVolume: async (set) => {
       wire.push(set === undefined ? 'volume' : `volume ${set}`)
@@ -2857,19 +2857,19 @@ describe('Receptionist', () => {
     expect(h.focused).toEqual([KEVIN_ID, DIR_ID, NOTE_ID])
   })
 
-  it('runs spotify\'s commands that change the music before speaking, and tells the model what Spotify is doing now', async () => {
+  it('runs earwig\'s commands that change the music before speaking, and tells the model what Earwig did', async () => {
     const h = harness({
       replies: [
-        reply([{ from: 'control', text: 'Playing on your phone.' }], [{ tool: 'spotify', args: 'play --on phone' }]),
+        reply([{ from: 'control', text: 'Paused.' }], [{ tool: 'earwig', args: 'pause' }]),
         (turn) => {
-          expect(turn.prompt).toContain('spotify play --on phone: Playing: "Plaza" by Lyst, on Chris\'s iPhone (Smartphone), at 50% volume')
+          expect(turn.prompt).toContain('earwig pause: Paused')
           return reply([{ from: 'control', text: 'Sure.' }])
         },
       ],
     })
-    await h.receptionist.hear('play the music on my phone', 'spoken')
+    await h.receptionist.hear('pause the music', 'spoken')
     await flush()
-    expect(h.wire).toEqual(['spotify play --on phone'])
+    expect(h.wire).toEqual(['earwig pause'])
     await h.receptionist.hear('thanks', 'spoken')
     await flush()
     expect(h.turns).toHaveLength(2)
@@ -2964,20 +2964,20 @@ describe('Receptionist', () => {
     expect(failing.turns).toHaveLength(2)
   })
 
-  it('runs a spotify status as a silent lookup, handing the model what is playing before it answers', async () => {
+  it('runs an earwig status as a silent lookup, handing the model what is playing before it answers', async () => {
     const h = harness({
-      spotify: 'Paused: "Plaza" by Lyst, on MacBook Pro (Computer), at 60% volume',
+      earwig: 'Paused on the Mac: "Plaza" by Lyst, 1:02 of 3:40, Earwig volume 60%',
       replies: [
-        reply([], [{ tool: 'spotify', args: 'status' }]),
+        reply([], [{ tool: 'earwig', args: 'status' }]),
         (turn) => {
-          expect(turn.prompt).toContain('spotify status: Paused: "Plaza" by Lyst, on MacBook Pro (Computer), at 60% volume')
+          expect(turn.prompt).toContain('earwig status: Paused on the Mac: "Plaza" by Lyst, 1:02 of 3:40, Earwig volume 60%')
           return reply([{ from: 'control', text: 'Plaza by Lyst, paused on the Mac.' }])
         },
       ],
     })
     await h.receptionist.hear('what song is this?', 'spoken')
     await flush()
-    expect(h.wire).toEqual(['spotify status'])
+    expect(h.wire).toEqual(['earwig status'])
     expect(h.turns).toHaveLength(2)
   })
 

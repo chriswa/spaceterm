@@ -5,8 +5,8 @@ import type { VolumeReading } from '../shared/device-volume'
 /**
  * Control's device_volume tool: the system volume of the device the user is
  * talking to Control from — the phone or the Mac holding Control. This is
- * the device's own volume, which everything on it plays through; Spotify's
- * volume is a separate one, inside Spotify (spotify/index.ts).
+ * the device's own volume, which everything on it plays through; Earwig's
+ * volume is a separate one, inside Earwig (earwig/index.ts).
  *
  * - **The Mac**: the server runs on it, so it asks macOS itself, through
  *   AppleScript's `volume settings`. Electron has no system-volume API, and a

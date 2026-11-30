@@ -1,15 +1,14 @@
 /**
- * The words Control's one `spotify` tool takes, as a command line:
- * `play --on phone`, `volume 40`, `--help`.
+ * The words Control's one `earwig` tool takes, as a command line:
+ * `volume 40`, `next`, `--help`.
  *
  * One tool with a command line, rather than a tool per command, keeps
  * Control's own tool list short: it learns the commands by calling
- * `spotify --help`, so a new command (playlists, say) is a row in
- * spotify/index.ts's table and a line of help, never another tool in the
- * prompt.
+ * `earwig --help`, so a new command is a row in earwig/index.ts's table and
+ * a line of help, never another tool in the prompt.
  */
 
-/** Split a command line into words. Single or double quotes keep spaces in one word: `play --on "Kitchen speaker"`. */
+/** Split a command line into words. Single or double quotes keep spaces in one word: `say "two words"`. */
 export function splitWords(line: string): string[] {
   const words: string[] = []
   let word: string | undefined
@@ -64,7 +63,7 @@ export function parseWords(words: readonly string[]): ParsedLine {
     else if (FLAGS.has(name)) options.set(name, true)
     else {
       const value = words[i + 1]
-      if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value, such as --${name} phone`)
+      if (value === undefined || value.startsWith('--')) throw new Error(`--${name} needs a value: --${name} <value>`)
       options.set(name, value)
       i++
     }

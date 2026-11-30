@@ -1,14 +1,14 @@
 /**
- * Spotify from the command line: the one-off sign-in, and Control's `spotify`
- * tool by hand (src/server/spotify).
+ * The one-off Spotify sign-in for the playlist tool (src/cli/spotify-discover),
+ * which still reads Spotify through src/server/spotify/auth.ts. Control no
+ * longer has a Spotify tool: music is Earwig's (src/server/earwig).
  *
  *   npm run spotify -- login [<client id>]   # sign in; the client ID comes from ~/.spaceterm/spotify-client-id.txt if not given
- *   npm run spotify -- status                # any command line Control's tool takes; --help lists them
  *
  * Sign-in opens Spotify's consent page in the browser and waits, up to five
  * minutes, for it to come back to http://127.0.0.1:47791/callback, which must be
  * a redirect URI in the Spotify app's settings. The tokens go to
- * ~/.spaceterm/spotify.json; the server reads them from there, so no restart.
+ * ~/.spaceterm/spotify.json.
  */
 import { execFile } from 'child_process'
 import { randomBytes } from 'crypto'
@@ -17,7 +17,6 @@ import { createServer } from 'http'
 import {
   authorizeUrl, CLIENT_ID_DROP_FILE, exchangeCode, fileTokenStore, isClientId, makePkce, REDIRECT_PORT, REDIRECT_URI, TOKEN_FILE,
 } from '../server/spotify/auth'
-import { Spotify } from '../server/spotify'
 
 const SIGN_IN_TIMEOUT_MS = 5 * 60_000
 
@@ -84,17 +83,12 @@ async function login(given: string | undefined): Promise<void> {
   fileTokenStore().write(tokens)
   rmSync(CLIENT_ID_DROP_FILE, { force: true })
   console.log(`Signed in. Tokens saved to ${TOKEN_FILE}.\nGranted: ${tokens.scope}`)
-  console.log(await new Spotify().run('devices'))
-}
-
-function quote(word: string): string {
-  return /\s/.test(word) ? `"${word.replace(/"/g, '')}"` : word
 }
 
 async function main(): Promise<void> {
   const args = process.argv.slice(2)
   if (args[0] === 'login') return login(args[1])
-  console.log(await new Spotify().run(args.map(quote).join(' ')))
+  fail('Usage: npm run spotify -- login [<client id>]')
 }
 
 main().catch((err) => fail(err instanceof Error ? err.message : String(err)))

@@ -22,14 +22,14 @@ describe('parseReply', () => {
     expect(parsed.tools.every(letsGo)).toBe(true)
   })
 
-  it('reads spotify\'s command line, as a lookup when it only looks and an action when it changes the music', () => {
-    const actions = parseReply('{"say":[{"text":"Done."}],"tools":[{"tool":"spotify","args":" play --on phone "},{"tool":"spotify","args":"volume 40"}]}').tools
-    expect(actions).toEqual([{ tool: 'spotify', args: 'play --on phone' }, { tool: 'spotify', args: 'volume 40' }])
+  it('reads earwig\'s command line, as a lookup when it only looks and an action when it changes the music', () => {
+    const actions = parseReply('{"say":[{"text":"Done."}],"tools":[{"tool":"earwig","args":" pause "},{"tool":"earwig","args":"volume 40"}]}').tools
+    expect(actions).toEqual([{ tool: 'earwig', args: 'pause' }, { tool: 'earwig', args: 'volume 40' }])
     expect(actions.every(call => isAction(call) && !isBlocking(call) && !letsGo(call))).toBe(true)
-    const lookups = parseReply('{"tools":[{"tool":"spotify","args":"--help"},{"tool":"spotify","args":"status"},{"tool":"spotify","args":"play --help"},{"tool":"spotify"}]}').tools
-    expect(lookups).toContainEqual({ tool: 'spotify', args: '' })
+    const lookups = parseReply('{"tools":[{"tool":"earwig","args":"--help"},{"tool":"earwig","args":"status"},{"tool":"earwig","args":"pause --help"},{"tool":"earwig"}]}').tools
+    expect(lookups).toContainEqual({ tool: 'earwig', args: '' })
     expect(lookups.every(call => isLookup(call) && isBlocking(call))).toBe(true)
-    expect(() => parseReply('{"tools":[{"tool":"spotify","args":["play"]}]}')).toThrow('"spotify" takes its command line as one string in "args"')
+    expect(() => parseReply('{"tools":[{"tool":"earwig","args":["pause"]}]}')).toThrow('"earwig" takes its command line as one string in "args"')
   })
 
   it('reads device_volume: a lookup without "set", an action with a percentage', () => {

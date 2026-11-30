@@ -111,8 +111,7 @@ import { ControlImages } from './control-images'
 import { HandleNames, isHandleOf } from './receptionist/transcript-names'
 import { parseRecordLine, type Speakers } from './receptionist/transcript'
 import { SideQuestions, serveSideQuestions } from './side-questions'
-import { Spotify, type Here } from './spotify'
-import { REAL_MAC_IDLE, REAL_TIMERS, SkipWatcher } from './spotify/watcher'
+import { Earwig } from './earwig'
 import { aiSpendRunner } from './ai-spend'
 import { currentTime, utcOffsetMinutes } from './receptionist/current-time'
 import { CronJobs } from './receptionist/cron-jobs'
@@ -389,31 +388,8 @@ let receptionistSpeaker: string | undefined
 let agentNames: NameRegistry
 /** Side questions to agents, through Spaceterm's Claude Code plugin. See side-questions.ts. */
 const sideQuestions = new SideQuestions()
-/** Spotify playback on the user's devices, through the Web API, for Control's spotify tool. */
-const spotify = new Spotify()
-/** Skips the user's disliked songs and logs what they listen to: see spotify/watcher.ts. Started with the hooks server, in the operator's home only. */
-const spotifyWatcher = new SkipWatcher({
-  player: spotify,
-  taste: spotify.taste,
-  timers: REAL_TIMERS,
-  now: () => Date.now(),
-  sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  macIdleMs: REAL_MAC_IDLE,
-  thisMacName: () => spotify.thisMacName(),
-  log: (message) => serverLog(message),
-})
-spotify.onCommand(() => spotifyWatcher.nudge())
-/**
- * Where the user is talking to Control from, for the spotify tool's plain
- * play and "--on here": whichever device holds Control, which is where its
- * replies are heard. The Mac's windows and Voice Operator's dictation hold it
- * as DESKTOP_DEVICE; any other holder is a phone.
- */
-function spotifyHere(): Here | undefined {
-  const holder = stateManager.getReceptionistHolder()
-  if (!holder) return undefined
-  return holder.deviceId === DESKTOP_DEVICE.deviceId ? 'mac' : 'phone'
-}
+/** Earwig, the user's music player, for Control's earwig tool: see earwig/index.ts. */
+const earwig = new Earwig()
 /** Side questions to agents that have ended, run in the login environment a terminal would have. */
 const endedAskDeps = realEndedAskDeps(() => loginEnv.current() ?? process.env)
 let sideQuestionServer: import('http').Server | undefined
@@ -4236,7 +4212,7 @@ async function startServer(): Promise<void> {
     agentUsage: aiSpendRunner(() => loginEnv.current() ?? process.env),
     currentTime: () => currentTime(),
     wakeLimit: () => readWakeLimit(),
-    spotify: (args) => spotify.run(args, { here: spotifyHere() }),
+    earwig: (args) => earwig.run(args),
     deviceVolume: (set) => deviceVolume(volumeTarget(), set),
     log: appendReceptionistLog,
     sleep: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
@@ -4562,7 +4538,6 @@ async function startServer(): Promise<void> {
       setInterval(() => { void voiceOperatorSubscription.check() }, 5_000).unref()
       voiceOperatorHandsFree.check()
       setInterval(() => voiceOperatorHandsFree.check(), 2_000).unref()
-      spotifyWatcher.start()
     } else {
       serverLog(`[voice-operator] not registering: ${SOCKET_DIR} is an isolated home, and Voice Operator's commands belong to ${DEFAULT_SOCKET_DIR}`)
     }
