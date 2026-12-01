@@ -22,6 +22,11 @@
  * should have had, ad-hoc re-sign it (editing Info.plist invalidates the
  * signature), and re-register it with LaunchServices.
  *
+ * While it is in there it also stamps the bundle's name. macOS takes the
+ * menu bar's application menu title and the Cmd-Tab label from the running
+ * bundle's `CFBundleName`, not from `app.setName` — so without this the dev
+ * client is called "Electron" in both places.
+ *
  * Idempotent, and cheap to re-run — which matters, because `npm install`
  * replaces the whole `dist` directory and silently undoes all of this. That is
  * why `electron:install` runs it rather than leaving it as a step someone has
@@ -45,6 +50,8 @@ import { execFileSync } from 'child_process'
  */
 const DEV_BUNDLE_ID = 'com.spaceterm.app.dev'
 const SCHEME = 'spaceterm-surface'
+/** What the menu bar and Cmd-Tab call the dev client. Matches electron-builder's productName. */
+const DEV_BUNDLE_NAME = 'Spaceterm'
 
 const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework'
@@ -99,8 +106,10 @@ function read(entry) {
 
 const alreadyIdentified = read('CFBundleIdentifier') === DEV_BUNDLE_ID
 const alreadyDeclared = read('CFBundleURLTypes:0:CFBundleURLSchemes:0') === SCHEME
+const NAME_KEYS = ['CFBundleName', 'CFBundleDisplayName']
+const alreadyNamed = NAME_KEYS.every((key) => read(key) === DEV_BUNDLE_NAME)
 
-if (alreadyIdentified && alreadyDeclared) {
+if (alreadyIdentified && alreadyDeclared && alreadyNamed) {
   // Still re-register: the bundle can be stamped correctly while LaunchServices
   // holds a stale record of it, which is what a restored backup or a moved
   // checkout looks like.
@@ -127,6 +136,10 @@ try {
     plistBuddy('-c', 'Add :CFBundleURLTypes:0:CFBundleURLSchemes array')
     plistBuddy('-c', `Add :CFBundleURLTypes:0:CFBundleURLSchemes:0 string ${SCHEME}`)
   }
+  for (const key of NAME_KEYS) {
+    if (read(key) === DEV_BUNDLE_NAME) continue
+    plistBuddy('-c', read(key) === null ? `Add :${key} string ${DEV_BUNDLE_NAME}` : `Set :${key} ${DEV_BUNDLE_NAME}`)
+  }
 } catch (err) {
   skip(`could not edit ${plist}: ${err.message}`)
 }
@@ -146,5 +159,5 @@ try {
   skip(`could not register with LaunchServices: ${err.message}`)
 }
 
-console.log(`[url-scheme] ${SCHEME}:// → ${DEV_BUNDLE_ID} (${app})`)
+console.log(`[url-scheme] ${SCHEME}:// → ${DEV_BUNDLE_ID} "${DEV_BUNDLE_NAME}" (${app})`)
 console.log('[url-scheme] restart the Spaceterm client for it to claim the scheme')
