@@ -18,14 +18,14 @@
  * on this machine it chose an `~/.npm/_npx/…` copy, which has no app inside it,
  * so a clicked link opened Electron's "run a local app" placeholder window.
  *
- * So: stamp the dev bundle with an id nobody else uses and the URL type it
- * should have had, ad-hoc re-sign it (editing Info.plist invalidates the
- * signature), and re-register it with LaunchServices.
+ * So: clone the stock bundle to `Spaceterm.app` (see `dev-electron.mjs` for
+ * why the folder name matters), stamp the clone with an id nobody else uses
+ * and the URL type it should have had, ad-hoc re-sign it (editing Info.plist
+ * invalidates the signature), and re-register it with LaunchServices.
  *
- * While it is in there it also stamps the bundle's name. macOS takes the
- * menu bar's application menu title and the Cmd-Tab label from the running
- * bundle's `CFBundleName`, not from `app.setName` — so without this the dev
- * client is called "Electron" in both places.
+ * While it is in there it also stamps the bundle's name. macOS takes the menu
+ * bar's application menu title from the running bundle's `CFBundleName`, not
+ * from `app.setName`; Cmd-Tab takes its label from the folder name.
  *
  * Idempotent, and cheap to re-run — which matters, because `npm install`
  * replaces the whole `dist` directory and silently undoes all of this. That is
@@ -35,10 +35,10 @@
  * Not fatal, ever: a machine where this fails still builds, tests and runs.
  * Deep links are the only thing that degrades, and it says so.
  */
-import { existsSync, readFileSync } from 'fs'
-import { join, dirname } from 'path'
-import { fileURLToPath } from 'url'
+import { existsSync, rmSync } from 'fs'
+import { join } from 'path'
 import { execFileSync } from 'child_process'
+import { STOCK_ELECTRON_APP, DEV_ELECTRON_APP } from './dev-electron.mjs'
 
 /**
  * The dev bundle id.
@@ -53,7 +53,6 @@ const SCHEME = 'spaceterm-surface'
 /** What the menu bar and Cmd-Tab call the dev client. Matches electron-builder's productName. */
 const DEV_BUNDLE_NAME = 'Spaceterm'
 
-const repoRoot = join(dirname(fileURLToPath(import.meta.url)), '..')
 const LSREGISTER = '/System/Library/Frameworks/CoreServices.framework'
   + '/Frameworks/LaunchServices.framework/Support/lsregister'
 
@@ -65,21 +64,44 @@ function skip(reason) {
 
 if (process.platform !== 'darwin') skip('not macOS')
 
-/** The `Electron.app` that `electron-vite dev` will actually launch. */
-function electronApp() {
-  const pathFile = join(repoRoot, 'node_modules', 'electron', 'path.txt')
-  if (!existsSync(pathFile)) return null
-  const relative = readFileSync(pathFile, 'utf-8').trim()
-  if (!relative) return null
-  // path.txt holds e.g. `Electron.app/Contents/MacOS/Electron`.
-  const marker = relative.indexOf('.app/')
-  if (marker === -1) return null
-  const app = join(repoRoot, 'node_modules', 'electron', 'dist', relative.slice(0, marker + 4))
-  return existsSync(app) ? app : null
+if (!existsSync(STOCK_ELECTRON_APP)) skip('no Electron binary installed — run `npm run electron:install` first')
+
+/** A bundle's `CFBundleShortVersionString`, or null if it has none. */
+function bundleVersion(bundle) {
+  try {
+    return execFileSync('/usr/libexec/PlistBuddy',
+      ['-c', 'Print :CFBundleShortVersionString', join(bundle, 'Contents', 'Info.plist')],
+      { encoding: 'utf-8', stdio: ['ignore', 'pipe', 'ignore'] }).trim()
+  } catch {
+    return null
+  }
 }
 
-const app = electronApp()
-if (!app) skip('no Electron binary installed — run `npm run electron:install` first')
+// Re-clone when the stock bundle is a different Electron from the clone. In
+// practice `npm install` deletes the clone along with the rest of `dist`, so
+// this is a guard against a hand-replaced binary rather than the common path.
+const stockVersion = bundleVersion(STOCK_ELECTRON_APP)
+if (!existsSync(DEV_ELECTRON_APP) || bundleVersion(DEV_ELECTRON_APP) !== stockVersion) {
+  try {
+    rmSync(DEV_ELECTRON_APP, { recursive: true, force: true })
+    // -c: an APFS clone, so the copy costs no disk and no time.
+    execFileSync('cp', ['-cR', STOCK_ELECTRON_APP, DEV_ELECTRON_APP])
+    console.log(`[url-scheme] cloned ${STOCK_ELECTRON_APP} → ${DEV_ELECTRON_APP}`)
+  } catch (err) {
+    skip(`could not clone the Electron bundle: ${err.message}`)
+  }
+}
+
+const app = DEV_ELECTRON_APP
+
+// Earlier versions of this script stamped the stock bundle itself, and
+// LaunchServices remembers it under the dev id until the next `npm install`
+// resets it. Forget it, so links resolve to the clone. Best-effort.
+try {
+  execFileSync(LSREGISTER, ['-u', STOCK_ELECTRON_APP], { stdio: 'ignore' })
+} catch {
+  // An unregistered stock bundle is the normal case.
+}
 
 const plist = join(app, 'Contents', 'Info.plist')
 if (!existsSync(plist)) skip(`no Info.plist at ${plist}`)

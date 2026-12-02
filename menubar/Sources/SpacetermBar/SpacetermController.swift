@@ -84,7 +84,12 @@ final class SpacetermController {
 
     private static func clientSpec(_ dir: String, name: String, title: String, logPath: String) -> ServiceSpec {
         let bin = dir + "/node_modules/.bin/electron-vite"
-        let electron = dir + "/node_modules/electron/dist/Electron.app/Contents/MacOS/Electron"
+        // The dev client runs from a `Spaceterm.app` clone of the stock bundle
+        // (scripts/dev-electron.mjs) so Cmd-Tab names it; stock `Electron.app`
+        // is the fallback when the clone has not been made yet.
+        let electrons = ["Spaceterm.app", "Electron.app"].map {
+            dir + "/node_modules/electron/dist/" + $0 + "/Contents/MacOS/Electron"
+        }
         return ServiceSpec(
             name: name, title: title,
             argv: ["node", bin, "dev"],
@@ -94,7 +99,7 @@ final class SpacetermController {
             // client is up once that Electron exists in the group.
             isUp: { pid, _, snapshot in
                 let pgid = snapshot.row(pid: pid)?.pgid ?? pid
-                return snapshot.group(pgid).contains { $0.command.hasPrefix(electron) }
+                return snapshot.group(pgid).contains { row in electrons.contains { row.command.hasPrefix($0) } }
             }
         )
     }
