@@ -255,6 +255,18 @@ export function InstallAppIcon() {
   )
 }
 
+export function TailnetIcon() {
+  // Three linked nodes: a network of devices.
+  return (
+    <svg viewBox="0 0 16 16" width="1em" height="1em" fill="none" stroke="currentColor" strokeWidth="1.4" strokeLinejoin="round" strokeLinecap="round" style={{ display: 'block' }}>
+      <circle cx="8" cy="3.5" r="1.75" />
+      <circle cx="3.5" cy="12" r="1.75" />
+      <circle cx="12.5" cy="12" r="1.75" />
+      <path d="M7.15 5.05 4.35 10.45M8.85 5.05l2.8 5.4M5.25 12h5.5" />
+    </svg>
+  )
+}
+
 export function ActionButtonIcon() {
   // A phone with its Action button lit on the left edge, and a page beside it: copy what was dictated.
   return (

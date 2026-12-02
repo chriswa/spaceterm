@@ -930,6 +930,28 @@ Macs' pairing URLs, one `npm run mobile:link -- --url` line each. The build
 refuses, saying what to fill in, when this Mac is not in the list or a listed
 Mac has no line in `other-macs` (`src/cli/mobile-macs.ts`).
 
+The app can also join a tailnet by itself, beside whatever the Tailscale app
+is connected to: a work tailnet run on a Tailscale-compatible control server
+(Atoll, Headscale), say, while the phone stays on your own. The toolbar's
+tailnet button (`native-tailnets.ts`), or "Tailnets…" on the page shown when
+no Mac answers, opens a native sheet (`TailnetsView.swift`) to add, edit,
+remove and switch between them. Each has a control server (blank for
+Tailscale's), this phone's device name, an optional auth key, and its Macs'
+pairing URLs. "This phone's network" — the Macs built in, reached through the
+Tailscale app — stays the default and is always there.
+
+The node is libtailscale (tsnet) in-process (`TailnetNode.swift`), built from
+Go by `libtailscale.sh` into `build/libtailscale/`, pinned to one commit;
+install.sh runs it, so a build needs Go (`brew install go`). Without an auth
+key, the first connection shows a Sign in link that opens the control server's
+login in Safari; the app carries on once you come back. Its login, keys and a
+`tailscale.log` live in the app's Application Support under `Tailnets/<id>/`.
+The page and the address race reach the tailnet through the node's SOCKS5
+proxy on loopback (`WKWebsiteDataStore.proxyConfigurations`), which resolves
+tailnet names itself. iOS can take a suspended app's listening socket, so on
+coming back to the foreground the app checks the proxy still answers and
+restarts the node if not. The event record shows `tailnet-*` events.
+
 Signing is per person, so it is not committed either: `ios/Local.xcconfig`
 holds `DEVELOPMENT_TEAM` and `PRODUCT_BUNDLE_IDENTIFIER`, and `install.sh`
 passes it to `xcodebuild -xcconfig`. Without it the build stops before doing

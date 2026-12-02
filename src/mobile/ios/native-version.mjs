@@ -16,12 +16,12 @@ import { fileURLToPath } from 'url'
 const here = fileURLToPath(new URL('.', import.meta.url))
 
 /**
- * What the app is built from: its sources and resources, the project, and
- * Voice Operator's SDK, linked as a local package from the voiceop checkout
- * beside this one (where the project expects it; a missing one is skipped,
+ * What the app is built from: its sources and resources, the project, the
+ * libtailscale commit libtailscale.sh pins, and Voice Operator's SDK, linked
+ * as a local package from the voiceop checkout beside this one (where the project expects it; a missing one is skipped,
  * and install.sh says why it cannot build).
  */
-const INPUTS = ['SpacetermMobile', 'SpacetermMobile.xcodeproj/project.pbxproj']
+const INPUTS = ['SpacetermMobile', 'SpacetermMobile.xcodeproj/project.pbxproj', 'libtailscale.sh']
 const SDK = '../../../../voiceop/sdk/VoiceOperatorKit'
 const SDK_INPUTS = ['Package.swift', 'Sources']
 

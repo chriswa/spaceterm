@@ -73,6 +73,10 @@ native_version="$(node "$here/native-version.mjs")"
 build_number="$(( $(date +%s) - 1767225600 ))"
 version_settings=(MARKETING_VERSION="1.0.$build_number" CURRENT_PROJECT_VERSION="$build_number")
 
+# The app's own tailnet node is libtailscale, built from Go once and kept in
+# build/libtailscale until its pinned commit changes.
+"$here/libtailscale.sh"
+
 if [ "${1:-}" = "--over-the-air" ]; then
   secret="${2:?--over-the-air needs the secret the download is served under}"
   # This Mac's own pairing URL comes first; the download is served beside it.

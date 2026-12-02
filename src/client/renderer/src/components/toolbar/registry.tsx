@@ -20,6 +20,7 @@ import {
   HelpButton,
   InstallAppButton,
   ActionButtonSetupButton,
+  TailnetsButton,
   NotificationSoundToggle,
   AutoStampToggle,
   ReloadClientButton,
@@ -164,6 +165,7 @@ export const TOOLBAR_WIDGETS: readonly ToolbarWidget[] = [
   { id: 'copy-cleanup', slot: 'buttons', kind: 'standalone', render: () => <CopyCleanupToggle /> },
   { id: 'dim-stale', slot: 'buttons', kind: 'standalone', render: () => <DimStaleToggle /> },
   { id: 'action-button', slot: 'buttons', kind: 'standalone', mobileOnly: true, render: () => <ActionButtonSetupButton /> },
+  { id: 'tailnets', slot: 'buttons', kind: 'standalone', mobileOnly: true, render: () => <TailnetsButton /> },
 
   { id: 'fps', slot: 'status', kind: 'standalone', render: () => <FpsMetric /> },
   { id: 'supersample', slot: 'status', kind: 'standalone', desktopOnly: true, render: () => <SupersampleMetric /> },

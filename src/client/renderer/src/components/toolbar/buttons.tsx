@@ -18,6 +18,7 @@ import { formatBytes } from '../../lib/format-bytes'
 import { useToolbarMenu } from './useToolbarMenu'
 import { showToast } from '../../lib/toast'
 import { realActionButtonSetupDeps, setUpActionButton } from '../../../../../mobile/action-button-setup'
+import { nativeTailnetsAvailable, openNativeTailnets } from '../../../../../mobile/native-tailnets'
 import { useDimStaleStore } from '../../stores/dimStaleStore'
 import { isSupersampleActive, realDevicePixelRatio } from '../../lib/supersample'
 import {
@@ -34,7 +35,7 @@ import { restartUnderway, useUpdateActionsStore } from '../../stores/updateActio
 import { useNodeStore } from '../../stores/nodeStore'
 import { restartableAgentSurfaces } from '../../lib/rolling-restart'
 import { useRollingRestartStore } from '../../stores/rollingRestartStore'
-import { BugIcon, StopwatchIcon, CameraIcon, ScrollIcon, FitToMonitorIcon, LockIcon, BellIcon, AutoStampIcon, DustpanIcon, DimIcon, KeycastIcon, GaugeIcon, ChipIcon, CaretIcon, FramesIcon, ReloadClientIcon, InstallAppIcon, ActionButtonIcon } from './icons'
+import { BugIcon, StopwatchIcon, CameraIcon, ScrollIcon, FitToMonitorIcon, LockIcon, BellIcon, AutoStampIcon, DustpanIcon, DimIcon, KeycastIcon, GaugeIcon, ChipIcon, CaretIcon, FramesIcon, ReloadClientIcon, InstallAppIcon, ActionButtonIcon, TailnetIcon } from './icons'
 
 /**
  * The toolbar's buttons.
@@ -607,6 +608,26 @@ export function ActionButtonSetupButton() {
       data-tooltip-no-flip
     >
       <ActionButtonIcon />
+    </button>
+  )
+}
+
+/**
+ * The iPhone app's tailnet settings: connect through the phone's own network
+ * or a tailnet the app joins itself (mobile/native-tailnets.ts). Only in an
+ * app that has them.
+ */
+export function TailnetsButton() {
+  if (!nativeTailnetsAvailable()) return null
+  return (
+    <button
+      className="toolbar__btn"
+      onClick={openNativeTailnets}
+      aria-label="Tailnets"
+      data-tooltip="Tailnets — which network reaches your Macs"
+      data-tooltip-no-flip
+    >
+      <TailnetIcon />
     </button>
   )
 }

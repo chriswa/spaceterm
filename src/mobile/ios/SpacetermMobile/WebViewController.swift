@@ -1,8 +1,10 @@
+import Network
+import SwiftUI
 import UIKit
 import WebKit
 
 /// The web view, configured for an app that is a web page and nothing else.
-final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDelegate {
+final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDelegate, WKScriptMessageHandler {
     private var webView: WKWebView!
     /// Times iOS has ended the page's process since launch; see below.
     private var processRestarts = 0
@@ -23,10 +25,21 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     /// `SpacetermURLs` from Info.plist, written at build time by install.sh:
     /// one pairing URL per Mac, for a phone that is on one tailnet at a time.
-    private let candidates: [URL] = {
+    /// What the app connects to unless a tailnet of its own is chosen.
+    private let builtIn: [URL] = {
         guard let raw = Bundle.main.object(forInfoDictionaryKey: "SpacetermURLs") as? String else { return [] }
         return raw.split(whereSeparator: \.isWhitespace).compactMap { URL(string: String($0)) }
     }()
+    /// The tailnets the user added, and which one is in use (TailnetsView.swift).
+    private let tailnets = TailnetStore.shared
+    /// The Macs to try: the chosen tailnet's, or the ones built in.
+    private var candidates: [URL] { tailnets.active?.macURLs ?? builtIn }
+    /// The chosen tailnet's node, when one is chosen.
+    private var node: TailnetNode?
+    /// Its proxy once it is running: every load goes through it.
+    private var proxy: ProxyConfiguration?
+    /// That proxy's port on loopback, to check it still answers.
+    private var proxyPort: UInt16?
     /// The candidate that answered first, and so the page this view holds.
     private var activeURL: URL?
     private var race: AddressRace?
@@ -79,6 +92,9 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         config.userContentController.add(shortcutImport, name: "nativeShortcut")
         // "Hey Siri, Space term": hands-free on (HandsFreeIntents.swift).
         config.userContentController.add(HandsFreeRequest.shared, name: "nativeHandsFreeRequest")
+        // The toolbar's tailnet button (native-tailnets.ts): the settings sheet.
+        // A weak box: the content controller holds its handlers strongly.
+        config.userContentController.add(WeakMessageHandler(self), name: "nativeTailnets")
 
         webView = WKWebView(frame: .zero, configuration: config)
         microphone.webView = webView
@@ -117,17 +133,109 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     override func viewDidLoad() {
         super.viewDidLoad()
-        load()
+        tailnets.onActiveChange = { [weak self] in self?.restartTailnet() }
+        NotificationCenter.default.addObserver(
+            self, selector: #selector(willEnterForeground),
+            name: UIApplication.willEnterForegroundNotification, object: nil)
+        restartTailnet()
     }
+
+    // MARK: - Tailnets
+
+    /// Start over on whichever network is now chosen: stop any node, start
+    /// the chosen tailnet's, or go straight to the built-in Macs.
+    private func restartTailnet() {
+        race?.cancel()
+        race = nil
+        node?.stop()
+        node = nil
+        setProxy(nil)
+        proxyPort = nil
+        tailnets.status = ""
+        tailnets.signInURL = nil
+        guard let profile = tailnets.active else {
+            load()
+            return
+        }
+        events.record("tailnet-start", ["control": profile.controlHost, "macs": profile.macURLs.count])
+        showProblem("Joining <b>\(escape(profile.name))</b>…", retry: false)
+        let node = TailnetNode(profile: profile)
+        node.onState = { [weak self] state in self?.tailnetChanged(state) }
+        self.node = node
+        node.start()
+    }
+
+    private func tailnetChanged(_ state: TailnetNode.State) {
+        let name = escape(tailnets.active?.name ?? "the tailnet")
+        tailnets.signInURL = nil
+        switch state {
+        case .starting:
+            tailnets.status = "Starting…"
+        case .needsLogin(let url):
+            events.record("tailnet-needs-login", [:])
+            tailnets.status = "Waiting for you to sign in."
+            tailnets.signInURL = url
+            showProblem("<b>\(name)</b> wants this phone to sign in.<br><br>"
+                + "<a href=\"\(escape(url.absoluteString))\" style=\"color:#cba6f7\">Sign in</a>"
+                + "<br><br>Come back here afterwards: the app carries on by itself.", retry: false)
+        case .running(let port, let password):
+            events.record("tailnet-running", ["port": Int(port)])
+            tailnets.status = "Connected."
+            proxyPort = port
+            setProxy(TailnetNode.proxyConfiguration(port: port, password: password))
+            load()
+        case .failed(let message):
+            events.record("tailnet-failed", ["error": message])
+            tailnets.status = "Failed: \(message)"
+            showProblem("Could not join <b>\(name)</b>: \(escape(message))")
+        }
+    }
+
+    /// Every load the page makes goes through the tailnet node, or none does.
+    private func setProxy(_ proxy: ProxyConfiguration?) {
+        self.proxy = proxy
+        webView.configuration.websiteDataStore.proxyConfigurations = proxy.map { [$0] } ?? []
+    }
+
+    /// iOS can take a suspended app's listening sockets; a node whose proxy
+    /// no longer answers is started again, keeping its login.
+    @objc private func willEnterForeground() {
+        guard tailnets.active != nil, let port = proxyPort, !TailnetNode.proxyAnswers(port: port) else { return }
+        events.record("tailnet-proxy-lost", ["port": Int(port)])
+        restartTailnet()
+    }
+
+    /// The settings sheet: add, edit, remove and switch tailnets.
+    private func showTailnets() {
+        guard presentedViewController == nil else { return }
+        let hosts = builtIn.compactMap(\.host)
+        var sheet: UIViewController?
+        let view = TailnetsView(store: tailnets, builtInHosts: hosts) { sheet?.dismiss(animated: true) }
+        sheet = UIHostingController(rootView: view)
+        present(sheet!, animated: true)
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        if message.name == "nativeTailnets" { showTailnets() }
+    }
+
+    private func escape(_ text: String) -> String {
+        text.replacingOccurrences(of: "&", with: "&amp;").replacingOccurrences(of: "<", with: "&lt;")
+            .replacingOccurrences(of: "\"", with: "&quot;")
+    }
+
+    // MARK: - Loading
 
     /// Ask every Mac at once; the page comes from whichever answers first.
     private func load() {
         guard !candidates.isEmpty else {
-            showProblem("This build has no Spaceterm address. Rebuild it with <code>src/mobile/ios/install.sh</code> on your Mac.")
+            showProblem(tailnets.active == nil
+                ? "This build has no Spaceterm address. Rebuild it with <code>src/mobile/ios/install.sh</code> on your Mac."
+                : "This tailnet has no Macs yet. Add each Mac's pairing URL to it.")
             return
         }
         race?.cancel()
-        race = AddressRace(candidates) { [weak self] winner in
+        race = AddressRace(candidates, proxy: proxy) { [weak self] winner in
             guard let self else { return }
             self.race = nil
             guard let winner else {
@@ -146,7 +254,8 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     private func unreachableMessage() -> String {
         let hosts = candidates.compactMap(\.host).map { "<code>\($0)</code>" }.joined(separator: "<br>")
-        return "Could not connect to any of these:<br>\(hosts)<br><br>Is the Mac awake, and Tailscale connected on both and on the same tailnet?"
+        let through = tailnets.active.map { "the app's own connection to <b>\(escape($0.name))</b>" } ?? "Tailscale"
+        return "Could not connect to any of these:<br>\(hosts)<br><br>Is the Mac awake, and \(through) connected on both and on the same tailnet?"
     }
 
     // MARK: - Microphone
@@ -169,7 +278,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         guard let url = action.request.url else { return decisionHandler(.cancel) }
         if url.scheme == Self.retryScheme {
             decisionHandler(.cancel)
-            load()
+            if url.host == "tailnets" { showTailnets() } else { restartTailnet() }
         } else if url.scheme == "about" || (url.scheme == "http" || url.scheme == "https") && isSpaceterm(url.host) {
             decisionHandler(.allow)
         } else {
@@ -191,7 +300,7 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {
         events.record("page-load-failed", ["error": error.localizedDescription, "host": activeURL?.host ?? ""])
         let host = activeURL?.host.map { "<code>\($0)</code>" } ?? "Spaceterm"
-        showProblem("Could not reach \(host): \(error.localizedDescription).<br>Is the Mac awake, and Tailscale connected on both?")
+        showProblem("Could not reach \(host): \(escape(error.localizedDescription)).<br>Is the Mac awake, and Tailscale connected on both?")
     }
 
     /// iOS kills a page's process when it uses too much memory; without this
@@ -208,10 +317,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     private static let retryScheme = "spaceterm"
 
-    /// No browser to show an error page, so a minimal one with a way back.
-    private func showProblem(_ message: String) {
-        let retry = candidates.isEmpty ? "" :
-            "<p><a href=\"\(Self.retryScheme)://retry\" style=\"color:#cba6f7\">Try again</a></p>"
+    /// No browser to show an error page, so a minimal one with a way back,
+    /// and a way to choose another network.
+    private func showProblem(_ message: String, retry offerRetry: Bool = true) {
+        let link = "style=\"color:#cba6f7\""
+        let retry = (offerRetry ? "<p><a href=\"\(Self.retryScheme)://retry\" \(link)>Try again</a></p>" : "")
+            + "<p><a href=\"\(Self.retryScheme)://tailnets\" \(link)>Tailnets…</a></p>"
         let html = """
         <!doctype html><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
         <body style="margin:0;padding:calc(48px + env(safe-area-inset-top)) 24px;background:#11111b;color:#cdd6f4;
@@ -231,8 +342,10 @@ private final class AddressRace {
     private var pending: Int
     private var settled = false
 
-    init(_ urls: [URL], completion: @escaping (URL?) -> Void) {
+    init(_ urls: [URL], proxy: ProxyConfiguration?, completion: @escaping (URL?) -> Void) {
         let config = URLSessionConfiguration.ephemeral
+        // Through the app's own tailnet node, when one is in use.
+        if let proxy { config.proxyConfigurations = [proxy] }
         // A Mac whose name resolves but which is asleep or on the other tailnet
         // answers nothing; this is how long the other one has to win.
         config.timeoutIntervalForRequest = 15
@@ -273,5 +386,20 @@ private final class AddressRace {
         var parts = URLComponents(url: url, resolvingAgainstBaseURL: false)
         parts?.fragment = nil
         return parts?.url ?? url
+    }
+}
+
+/// A script message handler that does not keep its target alive: a web view's
+/// content controller holds its handlers strongly, and this one's target owns
+/// the web view.
+private final class WeakMessageHandler: NSObject, WKScriptMessageHandler {
+    private weak var target: WKScriptMessageHandler?
+
+    init(_ target: WKScriptMessageHandler) {
+        self.target = target
+    }
+
+    func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+        target?.userContentController(controller, didReceive: message)
     }
 }
