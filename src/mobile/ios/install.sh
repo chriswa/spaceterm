@@ -147,6 +147,10 @@ for d in devices:
     # not supported by this device").
     if hw.get("platform") != "iOS" or hw.get("reality") != "physical" or conn.get("pairingState") != "paired":
         continue
+    # The app is iPhone-only. A paired iPad whose tunnel was up got the
+    # install instead of the iPhone that asked for it (December 1).
+    if hw.get("deviceType") != "iPhone":
+        continue
     name = props.get("name", "")
     if want and want not in (name, d["identifier"], hw.get("udid")):
         continue
