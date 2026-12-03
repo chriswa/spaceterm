@@ -19,16 +19,46 @@ import { parseMacs, macsProblems, macsListFor, pairingHost, LOCAL_MACS_LIST } fr
 
 const REPO_ROOT = join(__dirname, '..', '..')
 
-const TAILSCALE_CANDIDATES = ['tailscale', '/Applications/Tailscale.app/Contents/MacOS/Tailscale']
+// The standalone build (macsys) and the App Store build (macos). Neither has to
+// live at /Applications/Tailscale.app: the standalone installer can leave the
+// app in /Applications/Tailscale-<n>.localized/, one folder per update.
+const TAILSCALE_BUNDLE_IDS = ['io.tailscale.ipn.macsys', 'io.tailscale.ipn.macos']
+
+function run(bin: string, args: string[]): string | null {
+  try {
+    return execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
+  } catch {
+    return null
+  }
+}
+
+function versionKey(app: string): number[] {
+  const version = run('plutil', ['-extract', 'CFBundleShortVersionString', 'raw', join(app, 'Contents', 'Info.plist')])
+  return (version ?? '').trim().split('.').map(Number)
+}
+
+/** The CLI on PATH, then the one inside each installed Tailscale.app, newest first. */
+function tailscaleCandidates(): string[] {
+  const query = TAILSCALE_BUNDLE_IDS.map((id) => `kMDItemCFBundleIdentifier == '${id}'`).join(' || ')
+  const apps = (run('mdfind', [query]) ?? '').split('\n').filter(Boolean)
+  const keyed = apps.map((app) => ({ app, key: versionKey(app) }))
+  keyed.sort((a, b) => {
+    for (let i = 0; i < Math.max(a.key.length, b.key.length); i++) {
+      const d = (b.key[i] ?? 0) - (a.key[i] ?? 0)
+      if (d) return d
+    }
+    return 0
+  })
+  const bundled = keyed.map(({ app }) => join(app, 'Contents', 'MacOS', 'Tailscale'))
+  return ['tailscale', ...bundled, '/Applications/Tailscale.app/Contents/MacOS/Tailscale']
+}
 
 function tailscale(args: string[]): string | null {
-  for (const bin of TAILSCALE_CANDIDATES) {
+  for (const bin of tailscaleCandidates()) {
     if (bin.startsWith('/') && !existsSync(bin)) continue
-    try {
-      return execFileSync(bin, args, { encoding: 'utf8', stdio: ['ignore', 'pipe', 'ignore'] })
-    } catch {
-      // Not this one, or not logged in.
-    }
+    // Null when it is not this one, or it is not logged in.
+    const out = run(bin, args)
+    if (out !== null) return out
   }
   return null
 }

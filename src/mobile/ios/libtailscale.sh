@@ -13,7 +13,7 @@
 set -euo pipefail
 
 # The libtailscale commit built. Change it to update the library.
-COMMIT=dacde75057ff350e146505829beff446e6823966
+COMMIT=da5e102031f151a30e3534766ac23a903cc6f79d
 
 here="$(cd "$(dirname "$0")" && pwd)"
 out="$here/build/libtailscale"
