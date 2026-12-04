@@ -66,6 +66,8 @@ export type ToolCall = (
   | { tool: 'backlog_tell'; ids: string[] }
   /** Mark the agent read once the user has heard this reply: see deferred-reads.ts. */
   | { tool: 'mark_read'; agent: string }
+  /** Everything on the backlog, in full: each turn shows only the newest. */
+  | { tool: 'backlog_list' }
   /** The waiting item that matters most now, as Jev picks it, to bring up in this reply. */
   | { tool: 'backlog_next' }
   /** A command line for Earwig, the user's music player, such as "volume 40"; "--help" lists them: see earwig/index.ts. */
@@ -119,7 +121,7 @@ export function letsGo(call: ToolCall): call is { tool: LetGoTool } {
  */
 export function isLookup(call: ToolCall): boolean {
   return call.tool === 'read' || call.tool === 'recall' || call.tool === 'list_agents' || call.tool === 'list_nodes' || call.tool === 'agent_details' || call.tool === 'find_agent' || call.tool === 'nearby' ||
-    call.tool === 'agent_usage' || call.tool === 'current_time' || call.tool === 'backlog_next' || call.tool === 'CronList' ||
+    call.tool === 'agent_usage' || call.tool === 'current_time' || call.tool === 'backlog_list' || call.tool === 'backlog_next' || call.tool === 'CronList' ||
     // status and help only look; play, pause and the rest change the music.
     (call.tool === 'earwig' && commandKind(call.args) === 'lookup') ||
     // Reading the volume only looks; setting it is an action.
@@ -230,7 +232,7 @@ const TOOL_NAMES: Record<ToolCall['tool'], true> = {
   read: true, ask_agent: true, monitor: true, send: true, interrupt: true, answer_permission: true, archive_agent: true, unarchive_agent: true,
   spawn: true, rename_agent: true, recall: true, list_agents: true, list_nodes: true, agent_details: true, find_agent: true, nearby: true, agent_usage: true, current_time: true, force_user_camera: true,
   restart_server: true, refresh_clients: true, install_phone_app: true,
-  backlog_add: true, backlog_done: true, backlog_later: true, backlog_tell: true, backlog_next: true, mark_read: true,
+  backlog_add: true, backlog_done: true, backlog_later: true, backlog_tell: true, backlog_list: true, backlog_next: true, mark_read: true,
   earwig: true, device_volume: true,
   CronCreate: true, CronList: true, CronDelete: true, notify_user: true,
 }
@@ -296,6 +298,7 @@ function parseToolCall(value: unknown): ToolCall {
     if (!id) throw new Error('"CronDelete" needs the "id" CronCreate gave the job')
     return { tool: 'CronDelete', id }
   }
+  if (value.tool === 'backlog_list') return { tool: 'backlog_list' }
   if (value.tool === 'backlog_next') {
     if (value.about !== undefined || value.ids !== undefined || value.id !== undefined) {
       throw new Error('"backlog_next" takes nothing: it picks the item that matters most. Your backlog is listed on every message; to bring up particular items, use backlog_tell with their ids')

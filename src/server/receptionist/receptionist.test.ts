@@ -4515,7 +4515,7 @@ describe('Receptionist backlog', () => {
       backlog: ['Leon finished; the user has not heard its report.'],
       replies: [
         (turn) => {
-          expect(turn.prompt).toContain('BACKLOG, oldest first:\nb1: Leon finished; the user has not heard its report. (set aside 1 minute ago)')
+          expect(turn.prompt).toContain('BACKLOG, 1 item, oldest first:\nb1: Leon finished; the user has not heard its report. (set aside 1 minute ago)')
           return reply([], [{ tool: 'backlog_next' }])
         },
         reply([{ from: 'control', text: 'Leon finished.' }]),
@@ -4536,6 +4536,22 @@ describe('Receptionist backlog', () => {
     await h.receptionist.hear('hello', 'spoken')
     await flush()
     expect(h.turns).toHaveLength(4)
+  })
+
+  it('lists the whole backlog, in full, when Control asks', async () => {
+    const h = harness({
+      backlog: ['Dean asked two questions.', 'Leon finished.'],
+      replies: [
+        reply([], [{ tool: 'backlog_list' }]),
+        (turn) => {
+          expect(turn.prompt).toContain('backlog_list: BACKLOG, 2 items, oldest first:\nb1: Dean asked two questions. (set aside 2 minutes ago)\nb2: Leon finished.')
+          return reply([{ from: 'control', text: 'Two things.' }])
+        },
+      ],
+    })
+    await h.receptionist.hear('what is on your backlog?', 'spoken')
+    await flush()
+    expect(h.turns).toHaveLength(2)
   })
 
   it('rewrites an item in place with newer news of the same thing', async () => {

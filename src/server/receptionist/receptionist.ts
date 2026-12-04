@@ -2709,6 +2709,10 @@ export class Receptionist {
         results.push(await this.findAgent(call.query, agents, handles))
         continue
       }
+      if (call.tool === 'backlog_list') {
+        results.push(`backlog_list: ${renderBacklog(this.deps.backlog.all(), Date.now(), true) ?? 'your backlog is empty.'}`)
+        continue
+      }
       if (call.tool === 'backlog_next') {
         results.push(await this.backlogNext(taken))
         continue

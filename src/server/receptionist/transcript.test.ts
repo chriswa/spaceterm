@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { asNodeId } from '../../shared/ids'
-import { BACKLOG_LINE_CHARS, renderBacklog, renderScheduled, renderTurnBody, SCHEDULED_PROMPT_CHARS, splitTurnBody } from './prompt'
+import { BACKLOG_LINE_CHARS, BACKLOG_SHOWN, renderBacklog, renderScheduled, renderTurnBody, SCHEDULED_PROMPT_CHARS, splitTurnBody } from './prompt'
 
 /** A backlog of `count` items as every turn shows it. */
 const backlogOf = (count: number): string | undefined =>
@@ -205,7 +205,7 @@ describe('renderBacklog', () => {
       { id: 'b6', text: 'Leon finished.', addedAt: 0, status: 'raised' },
       { id: 'b7', text: 'Sally asked.', addedAt: 0, status: 'pulled' },
     ], 5 * 60_000)
-    expect(list).toBe('BACKLOG, oldest first:\n' +
+    expect(list).toBe('BACKLOG, 4 items, oldest first:\n' +
       'b2: Kevin is blocked. (set aside 5 minutes ago)\n' +
       'b5: Ivy is waiting. (set aside 5 minutes ago; put off until the user next speaks)\n' +
       'b6: Leon finished. (brought up; the topic in hand)\n' +
@@ -215,5 +215,19 @@ describe('renderBacklog', () => {
   it('keeps long items short, and is left out when empty', () => {
     expect(renderBacklog([{ id: 'b1', text: 'x'.repeat(1000), addedAt: 0 }], 0)).toContain(`${'x'.repeat(BACKLOG_LINE_CHARS)}…`)
     expect(renderBacklog([], 0)).toBeUndefined()
+  })
+
+  it('shows what is in hand and the newest waiting items, and counts the rest, unless asked for the whole list', () => {
+    const items = Array.from({ length: BACKLOG_SHOWN + 3 }, (_, i) => ({ id: `b${i + 1}`, text: `Item ${i + 1}.`, addedAt: i }))
+    const inHand = { ...items[0], status: 'raised' as const }
+    const list = renderBacklog([inHand, ...items.slice(1)], 0)!
+    expect(list).toMatch(/^BACKLOG, 8 items, oldest first:\nb1: Item 1\. \(brought up/)
+    expect(list).not.toMatch(/b[23]:/)
+    expect(list.match(/^b\d+/gm)).toEqual(['b1', 'b4', 'b5', 'b6', 'b7', 'b8'])
+    expect(list).toMatch(/\n…and 2 older waiting items, not shown: backlog_list lists everything\.$/)
+    const whole = renderBacklog([inHand, ...items.slice(1), { id: 'b9', text: 'y'.repeat(1000), addedAt: 9 }], 0, true)!
+    expect(whole).toContain('b2: Item 2.')
+    expect(whole).toContain('y'.repeat(1000))
+    expect(whole).not.toContain('not shown')
   })
 })
