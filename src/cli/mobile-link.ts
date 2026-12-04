@@ -75,6 +75,17 @@ if (!dnsName && (urlOnly || allUrls)) {
   console.error('Tailscale is not installed or not logged in on this Mac; run `npm run mobile:link` for setup steps.')
   process.exit(1)
 }
+// Serve config belongs to the tailnet device, so a reinstalled Tailscale that
+// joins as a new device starts without it: the URL resolves but nothing answers.
+function servedOnTailnet(): boolean {
+  const serving = tailscale(['serve', 'status']) ?? ''
+  return serving.includes(`127.0.0.1:${port}`) || serving.includes(`localhost:${port}`)
+}
+
+if ((urlOnly || allUrls) && !servedOnTailnet()) {
+  console.error(`This Mac's web gateway is not exposed on the tailnet, so its pairing URL would not answer. Run: tailscale serve --bg ${port}`)
+  process.exit(1)
+}
 if (urlOnly) {
   console.log(`https://${dnsName}/#token=${token}`)
   process.exit(0)
@@ -109,8 +120,7 @@ For a quick look in a browser on this Mac:
   process.exit(1)
 }
 
-const serving = tailscale(['serve', 'status']) ?? ''
-if (!serving.includes(`127.0.0.1:${port}`) && !serving.includes(`localhost:${port}`)) {
+if (!servedOnTailnet()) {
   console.log(`Expose the web gateway on your tailnet once (it survives restarts):
 
   tailscale serve --bg ${port}
