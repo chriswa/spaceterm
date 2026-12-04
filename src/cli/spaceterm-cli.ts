@@ -23,6 +23,8 @@
  *   spaceterm-cli set-stamp <node-id> <none|star|bang>                 # mark a card (bang shows as Urgent)
  *   spaceterm-cli add-browser <parent-id> <url> [--profile chrome|isolated] [--x X --y Y]  # web page card; prints its id
  *   spaceterm-cli navigate-browser <node-id> <url>                     # send a browser card elsewhere
+ *   spaceterm-cli write <surface-or-session-id> <text> [--enter]       # type raw text into a terminal
+ *   spaceterm-cli write --all-claude <text> [--enter] [--exclude id]... [--dry-run]
  *
  * Environment:
  *   SPACETERM_NODE_ID   — set automatically in PTY sessions
@@ -33,6 +35,7 @@ import * as net from 'net'
 import {
   HOOKS_SOCKET_PATH,
   SCRIPTS_SOCKET_PATH,
+  SOCKET_PATH,
   SCRIPT_EVENTS,
   SCRIPT_PROTOCOL_VERSION,
   type ScriptEvent,
@@ -41,6 +44,9 @@ import { probeCapabilities, formatCapabilityReport } from '../server/capabilitie
 import { AUTOMATION_OVERLAPS } from '../shared/automation'
 import { NODE_STAMPS, isNodeStamp } from '../shared/state'
 import { checkImages } from '../claude-code-plugin/mcp-server/show-user-images'
+import type { NodeData } from '../shared/state'
+import { SHIP_IT_SUBMIT_DELAY_MS } from '../server/ship-it'
+import { claudeTargets, resolveTarget, splitTrailingEnter, unescapeText, type WriteTarget } from './write-targets'
 
 // ── Helpers ──────────────────────────────────────────────────────────
 
@@ -352,6 +358,103 @@ function showImages(rest: string[]): void {
   socket.on('error', (err) => fatal(`Could not reach the server at ${HOOKS_SOCKET_PATH}: ${err.message}`))
 }
 
+/**
+ * Every node the server holds, read over the client socket: the scripts socket
+ * has no way to list them.
+ */
+function fetchNodes(): Promise<Record<string, NodeData>> {
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(SOCKET_PATH)
+    socket.setEncoding('utf8')
+    let buf = ''
+    socket.on('data', (chunk: string) => {
+      buf += chunk
+      const lines = buf.split('\n')
+      buf = lines.pop()!
+      for (const line of lines) {
+        if (!line.includes('"sync-state"')) continue
+        try {
+          const parsed = JSON.parse(line) as ServerMsg
+          if (parsed.type !== 'sync-state') continue
+          resolve((parsed.state as { nodes: Record<string, NodeData> }).nodes)
+          socket.destroy()
+        } catch { /* ignore malformed */ }
+      }
+    })
+    socket.on('error', (err) => reject(err))
+    socket.on('close', () => reject(new Error('Socket closed before reply')))
+    sendMsg(socket, { type: 'node-sync-request', seq: 1 })
+  })
+}
+
+/**
+ * Type into terminals with the client socket's `write`, the message a
+ * keystroke in the app sends: no bracketed paste, so escapes such as `\e`
+ * arrive as keys. A trailing Enter follows after a pause (see `splitTrailingEnter`).
+ */
+function writeToSessions(targets: WriteTarget[], data: string): Promise<void> {
+  const { body, enter } = splitTrailingEnter(data)
+  return new Promise((resolve, reject) => {
+    const socket = net.createConnection(SOCKET_PATH, () => {
+      const writeAll = (chunk: string) => {
+        for (const { sessionId } of targets) sendMsg(socket, { type: 'write', sessionId, data: chunk })
+      }
+      if (body) writeAll(body)
+      if (!enter) { socket.end(resolve); return }
+      setTimeout(() => { writeAll('\r'); socket.end(resolve) }, body ? SHIP_IT_SUBMIT_DELAY_MS : 0)
+    })
+    socket.on('error', (err) => reject(err))
+  })
+}
+
+function describeTarget(target: WriteTarget): string {
+  return `${target.nodeId}  session=${target.sessionId}  ${target.title}`
+}
+
+async function write(rest: string[]): Promise<void> {
+  const positional: string[] = []
+  const exclude: string[] = []
+  let allClaude = false
+  let dryRun = false
+  let enter = false
+  for (let i = 0; i < rest.length; i++) {
+    const arg = rest[i]
+    if (arg === '--all-claude') allClaude = true
+    else if (arg === '--dry-run') dryRun = true
+    else if (arg === '--enter') enter = true
+    else if (arg === '--exclude') {
+      if (i + 1 >= rest.length) fatal('--exclude needs a surface or session id')
+      exclude.push(rest[++i])
+    } else positional.push(arg)
+  }
+  if (positional.length !== (allClaude ? 1 : 2)) { printUsage(); process.exit(1) }
+  if (!allClaude && exclude.length) fatal('--exclude goes with --all-claude')
+  const text = positional[positional.length - 1]
+
+  let data: string
+  try {
+    data = unescapeText(text) + (enter ? '\r' : '')
+  } catch (err) {
+    fatal((err as Error).message)
+  }
+  if (!data) fatal('nothing to write')
+
+  const nodes = await fetchNodes()
+  let targets: WriteTarget[]
+  if (allClaude) {
+    targets = claudeTargets(nodes, exclude)
+  } else {
+    const target = resolveTarget(nodes, positional[0])
+    if (typeof target === 'string') fatal(target)
+    targets = [target]
+  }
+
+  for (const target of targets) process.stdout.write(`${dryRun ? 'would write to' : 'writing to'} ${describeTarget(target)}\n`)
+  if (!targets.length) fatal('no live Claude surfaces to write to')
+  if (dryRun) return
+  await writeToSessions(targets, data)
+}
+
 function unread(nodeId: string): void {
   fireAndForget({ type: 'script-unread', nodeId })
 }
@@ -484,10 +587,18 @@ function printUsage(): void {
                                                            Open a web page in a card; prints its id. chrome
                                                            (the default) is the user's own signed-in Chrome
   spaceterm-cli navigate-browser <node-id> <url>           Send a browser card to another address
+  spaceterm-cli write <surface-or-session-id> <text> [--enter]
+                                                           Type text into a live terminal, as keystrokes
+  spaceterm-cli write --all-claude <text> [--enter] [--exclude <id>]... [--dry-run]
+                                                           Type text into every live Claude surface;
+                                                           --dry-run lists them without writing
 
   <content> and --prompt read stdin when given as -. A trigger is a cron
   expression or a custom_ event id; --overlap is ${AUTOMATION_OVERLAPS.join(', ')}.
   An automation card starts switched off unless given --enabled true.
+  write's <text> takes escapes: \\r (Enter), \\n, \\t, \\e (Escape), \\xHH, \\\\.
+  --enter appends \\r; a trailing Enter is sent a moment after the text so
+  Claude Code submits it instead of adding a newline.
 
 Events: ${SCRIPT_EVENTS.join(', ')}
 `)
@@ -599,6 +710,10 @@ switch (command) {
   case 'set-stamp':
     if (args.length !== 3) { printUsage(); process.exit(1) }
     setStamp(args[1], args[2]).catch((err) => fatal(err.message))
+    break
+
+  case 'write':
+    write(args.slice(1)).catch((err) => fatal(err.message))
     break
 
   case 'subscribe': {
