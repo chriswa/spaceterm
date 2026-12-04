@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { parseAgentRef } from './agent-token'
-import { CONTROL, isAction, isBlocking, isLookup, letsGo, NOTIFY_BODY_CHARS, parseReply, playedLengths, redactSpoken, renderSpeech, type Speaker } from './reply'
+import { CONTROL, isAction, isBlocking, isBookkeeping, isLookup, letsGo, NOTIFY_BODY_CHARS, parseReply, playedLengths, redactSpoken, renderSpeech, type Speaker } from './reply'
 
 const KEVIN: Speaker = { name: 'Kevin', voice: 'am_michael' }
 const resolveKevin = (handle: string): Speaker | undefined => handle === 'a1' ? KEVIN : undefined
@@ -315,5 +315,32 @@ describe('parseReply: notify_user', () => {
   it('needs a body short enough to read at a glance', () => {
     expect(() => parseReply('{"tools": [{"tool": "notify_user"}]}')).toThrow('"notify_user" needs a "body"')
     expect(() => parseReply(JSON.stringify({ tools: [{ tool: 'notify_user', body: 'x'.repeat(NOTIFY_BODY_CHARS + 1) }] }))).toThrow(`at most ${NOTIFY_BODY_CHARS} characters`)
+  })
+})
+
+describe('parseReply: keeping the backlog', () => {
+  const tool = (call: object) => parseReply(JSON.stringify({ tools: [call] })).tools[0]
+
+  it('takes ids as the backlog lists them, forgiving brackets, case, one id, and repeats', () => {
+    expect(tool({ tool: 'backlog_done', ids: ['b3', '[B4]', 'b3'] })).toEqual({ tool: 'backlog_done', ids: ['b3', 'b4'] })
+    expect(tool({ tool: 'backlog_later', id: 'b2' })).toEqual({ tool: 'backlog_later', ids: ['b2'] })
+    expect(tool({ tool: 'backlog_tell', ids: 'b7' })).toEqual({ tool: 'backlog_tell', ids: ['b7'] })
+    expect(tool({ tool: 'backlog_add', item: ' Kevin is blocked again. ', id: 'b3' })).toEqual({ tool: 'backlog_add', item: 'Kevin is blocked again.', id: 'b3' })
+  })
+
+  it('refuses an id that is not one, and backlog_next with anything to go on', () => {
+    expect(() => tool({ tool: 'backlog_done', ids: ['Kevin'] })).toThrow('"ids", a list of backlog ids')
+    expect(() => tool({ tool: 'backlog_done' })).toThrow('"ids", a list of backlog ids')
+    expect(() => tool({ tool: 'backlog_add', item: 'x', id: 3 })).toThrow('"id" of backlog ids')
+    expect(() => tool({ tool: 'backlog_next', about: "Kevin's water simulation" })).toThrow('use backlog_tell')
+  })
+
+  it('keeps the backlog as bookkeeping, done at once and costing no step', () => {
+    for (const name of ['backlog_add', 'backlog_done', 'backlog_later', 'backlog_tell']) {
+      const call = tool(name === 'backlog_add' ? { tool: name, item: 'x' } : { tool: name, ids: ['b1'] })
+      expect(isBookkeeping(call)).toBe(true)
+      expect(isBlocking(call)).toBe(false)
+      expect(isAction(call)).toBe(false)
+    }
   })
 })

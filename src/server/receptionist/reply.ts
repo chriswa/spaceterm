@@ -56,11 +56,18 @@ export type ToolCall = (
   | { tool: 'refresh_clients' }
   /** Build the iPhone app on the Mac and install it on the phone; its result comes later, as news. */
   | { tool: 'install_phone_app' }
-  | { tool: 'backlog_add'; item: string }
+  /** With `id`, rewrites that item in place rather than adding another: see backlog.ts. */
+  | { tool: 'backlog_add'; item: string; id?: string }
+  /** Close items for good: told and done with, no longer true, or folded into another. */
+  | { tool: 'backlog_done'; ids: string[] }
+  /** Items the user put off: waiting again, in their place, until the user next speaks. */
+  | { tool: 'backlog_later'; ids: string[] }
+  /** Items this reply brings up, picked by Control: raised once the reply is heard, put back if it is not. */
+  | { tool: 'backlog_tell'; ids: string[] }
   /** Mark the agent read once the user has heard this reply: see deferred-reads.ts. */
   | { tool: 'mark_read'; agent: string }
-  /** `about` describes a particular item to take, rather than whichever matters most. */
-  | { tool: 'backlog_next'; about?: string }
+  /** The waiting item that matters most now, as Jev picks it, to bring up in this reply. */
+  | { tool: 'backlog_next' }
   /** A command line for Earwig, the user's music player, such as "volume 40"; "--help" lists them: see earwig/index.ts. */
   | { tool: 'earwig'; args: string }
   /**
@@ -126,7 +133,8 @@ export function isLookup(call: ToolCall): boolean {
  * mark_read is only taken down then: what it asks for waits on the user.
  */
 export function isBookkeeping(call: ToolCall): boolean {
-  return call.tool === 'backlog_add' || call.tool === 'mark_read'
+  return call.tool === 'backlog_add' || call.tool === 'backlog_done' || call.tool === 'backlog_later' || call.tool === 'backlog_tell' ||
+    call.tool === 'mark_read'
 }
 
 /** Tools that do something for the user, and so get a spoken confirmation, said once they have run. */
@@ -222,7 +230,7 @@ const TOOL_NAMES: Record<ToolCall['tool'], true> = {
   read: true, ask_agent: true, monitor: true, send: true, interrupt: true, answer_permission: true, archive_agent: true, unarchive_agent: true,
   spawn: true, rename_agent: true, recall: true, list_agents: true, list_nodes: true, agent_details: true, find_agent: true, nearby: true, agent_usage: true, current_time: true, force_user_camera: true,
   restart_server: true, refresh_clients: true, install_phone_app: true,
-  backlog_add: true, backlog_next: true, mark_read: true,
+  backlog_add: true, backlog_done: true, backlog_later: true, backlog_tell: true, backlog_next: true, mark_read: true,
   earwig: true, device_volume: true,
   CronCreate: true, CronList: true, CronDelete: true, notify_user: true,
 }
@@ -234,6 +242,16 @@ export const NOTIFY_BODY_CHARS = 800
 function stripBrackets(written: string): string {
   const bare = stripBraces(written)
   return bare.startsWith('[') && bare.endsWith(']') ? bare.slice(1, -1).trim() : bare
+}
+
+/** A backlog item's id as its list shows it, "b3", from one id or a list of them; brackets and case forgiven. */
+function backlogIds(tool: string, value: unknown): string[] {
+  const list = Array.isArray(value) ? value : [value]
+  const ids = list.map(id => typeof id === 'string' ? stripBrackets(id).toLowerCase() : '')
+  if (!ids.length || ids.some(id => !/^b\d+$/.test(id))) {
+    throw new Error(`"${tool}" takes ${tool === 'backlog_add' ? '"id"' : '"ids", a list'} of backlog ids as your backlog lists them, such as ${tool === 'backlog_add' ? '"b3"' : '["b3"]'}`)
+  }
+  return [...new Set(ids)]
 }
 
 function parseToolCall(value: unknown): ToolCall {
@@ -279,12 +297,20 @@ function parseToolCall(value: unknown): ToolCall {
     return { tool: 'CronDelete', id }
   }
   if (value.tool === 'backlog_next') {
-    const about = typeof value.about === 'string' ? value.about.trim() : ''
-    return about ? { tool: 'backlog_next', about } : { tool: 'backlog_next' }
+    if (value.about !== undefined || value.ids !== undefined || value.id !== undefined) {
+      throw new Error('"backlog_next" takes nothing: it picks the item that matters most. Your backlog is listed on every message; to bring up particular items, use backlog_tell with their ids')
+    }
+    return { tool: 'backlog_next' }
   }
   if (value.tool === 'backlog_add') {
     if (typeof value.item !== 'string' || !value.item.trim()) throw new Error('"backlog_add" needs an "item"')
-    return { tool: 'backlog_add', item: value.item.trim() }
+    if (value.id === undefined) return { tool: 'backlog_add', item: value.item.trim() }
+    const [id] = backlogIds('backlog_add', value.id)
+    return { tool: 'backlog_add', item: value.item.trim(), id }
+  }
+  if (value.tool === 'backlog_done' || value.tool === 'backlog_later' || value.tool === 'backlog_tell') {
+    if (value.ids !== undefined && value.id !== undefined) throw new Error(`"${value.tool}" takes "ids", a list such as ["b3"]`)
+    return { tool: value.tool, ids: backlogIds(value.tool, value.ids ?? value.id) }
   }
   if (value.tool === 'force_user_camera') {
     const target = typeof value.target === 'string' ? stripBraces(value.target) : ''

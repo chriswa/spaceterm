@@ -20,7 +20,7 @@ import type { CameraBounds, ControlImage, ControlTrace, ControlTraceKind, Contro
 import type { SideQuestionResult, SideQuestionUsage } from '../side-questions'
 import type { EndedAnswer } from '../ended-side-question'
 import {
-  FINAL_UPDATE_QUESTION, FORMAT_REMINDER, HANDOVER_CHARS, IMAGE_CAPTION_CHARS, IMAGE_CAPTIONS_TOLD, HANDOVER_HEADING, HANDOVER_PROMPT, mergeNews, RECEPTIONIST_SYSTEM_PROMPT, renderEvent, renderTurnBody,
+  FINAL_UPDATE_QUESTION, FORMAT_REMINDER, HANDOVER_CHARS, IMAGE_CAPTION_CHARS, IMAGE_CAPTIONS_TOLD, HANDOVER_HEADING, HANDOVER_PROMPT, mergeNews, RECEPTIONIST_SYSTEM_PROMPT, renderBacklog, renderEvent, renderTurnBody,
   SCHEDULED_SHOWN, type AgentEndedEvent, type BlockedAgent, type ReceptionistEvent, type ReturnNews, type ScheduledJobs,
 } from './prompt'
 import {
@@ -156,7 +156,7 @@ export interface ReceptionistDeps {
   /** Jev's probability that an agent's final message hands the user news though it is still busy: see turn-end.ts. */
   judgeTurnEnd(message: string): Promise<number>
   /** Things Control set aside to bring up with the user later: see backlog.ts. */
-  backlog: Pick<Backlog, 'size' | 'ready' | 'all' | 'add' | 'heard' | 'take' | 'restore' | 'settle' | 'held' | 'hold'>
+  backlog: Pick<Backlog, 'size' | 'ready' | 'answered' | 'all' | 'get' | 'add' | 'rewrite' | 'close' | 'later' | 'finishAnswered' | 'heard' | 'take' | 'restore' | 'settle' | 'held' | 'hold'>
   /** The agents being watched for their next stop, kept across server restarts: see watches.ts. */
   watches: Watches
   /** Agents mark_read asked for, waiting on the user's answer, kept across server restarts: see deferred-reads.ts. */
@@ -179,7 +179,7 @@ export interface ReceptionistDeps {
   news: PendingNews
   /** Control's notes, and whether it was mid-reply, across server restarts: see carry-over.ts. */
   carryOver: Pick<CarryOver, 'take' | 'speaking' | 'leave'>
-  /** Jev's probability for each backlog item, in order: that it should come next, or that it is about `ctx.about`. See backlog.ts. */
+  /** Jev's probability for each backlog item, in order, that it should come next. See backlog.ts. */
   judgeBacklog(ctx: BacklogContext): Promise<number[]>
   /** Jev's probabilities that the user could switch topics now, and after a pause: see backlog-pause.ts. */
   judgePause(conversation: string): Promise<PauseJudgement>
@@ -366,7 +366,7 @@ export interface ReceptionistDeps {
   spacetermStatus(): StatusSample
 }
 
-/** Backlog items taken off for one turn, and how the model is told of them. */
+/** Backlog items taken for one turn to bring up, and how the model is told of them. */
 interface TakenItems {
   items: BacklogItem[]
   described: string
@@ -782,7 +782,7 @@ export class Receptionist {
    * the message would go down with the server.
    */
   private sending = new Set<Promise<void>>()
-  /** What backlog_next gave the latest turn, until its reply is said; see `putBack`. */
+  /** What the latest turn is bringing up from the backlog, until its reply is said; see `putBack`. */
   private taken: { attempt: Attempt; items: BacklogItem[] } | undefined
   /**
    * A reply that brought up backlog items has been said, and the user has not
@@ -2144,18 +2144,18 @@ export class Receptionist {
     this.awayTold = away
     const again = heardAgain ? 'reconnected' as const : listeningAgain && !news ? 'listening' as const : undefined
     // As things stand at the turn's start, however late its message leaves: words carried to it change, nothing else does.
-    const backlogSize = this.deps.backlog.size
+    const backlog = renderBacklog(this.deps.backlog.all(), Date.now())
     const watching = this.watching()
     const blocked = this.blocked()
     const scheduled = offset === undefined ? undefined : this.scheduled(offset)
     for (const event of events) if (event.kind === 'agent-blocked') this.shownBlocks.set(event.nodeId, event.since)
-    const render = (said: string | undefined) => renderTurnBody(events, said, away ? 'away' : news, again, backlogSize, watching, pulled?.described, blocked, scheduled)
+    const render = (said: string | undefined) => renderTurnBody(events, said, away ? 'away' : news, again, backlog, watching, pulled?.described, blocked, scheduled)
     // With the user's words, the events are in the transcript already, as what came with them.
     if (words === undefined && (events.length || news)) {
       this.trace('events', `${events.length ? `News: ${events.map(eventHeadline).join('; ')}` : 'You were back'}${away ? ', with nobody listening' : ''}`,
         [...news ? ['What you missed while away.'] : [], ...events.map(renderEvent)].join('\n\n'))
     }
-    // Backlog items this turn brings up, pulled for it or by backlog_next: put back if its reply is never heard.
+    // Backlog items this turn brings up, pulled for it or by backlog_next or backlog_tell: put back if its reply is never heard.
     const taken: BacklogItem[] = [...pulled?.items ?? []]
     this.taken = { attempt, items: taken }
     // Taken before this message joins the record, for a session that has forgotten what led up to it.
@@ -2420,7 +2420,7 @@ export class Receptionist {
       }
       // Bookkeeping waits on nothing, so it is done the moment a reply is accepted.
       // Set aside in a turn that brought backlog items up, or answered one that did, it waits for the user.
-      await this.runTools(reply.tools.filter(isBookkeeping), agents, handles, undefined, [], answering || taken.length > 0)
+      await this.runTools(reply.tools.filter(isBookkeeping), agents, handles, undefined, taken, answering || taken.length > 0)
       this.stageReads(attempt, reply.tools, agents, handles)
       // An out-of-date name in front of a handle is no reason to refuse a
       // reply: the handle decides, the real name is spoken, and the model is
@@ -2710,11 +2710,15 @@ export class Receptionist {
         continue
       }
       if (call.tool === 'backlog_next') {
-        results.push(await this.backlogNext(taken, call.about))
+        results.push(await this.backlogNext(taken))
         continue
       }
       if (call.tool === 'backlog_add') {
-        this.backlogAdd(call.item, setBack)
+        this.backlogAdd(call.item, setBack, call.id)
+        continue
+      }
+      if (call.tool === 'backlog_done' || call.tool === 'backlog_later' || call.tool === 'backlog_tell') {
+        this.backlogKeep(call.tool, call.ids, taken)
         continue
       }
       // Taken down by `stageReads`, with the turn it waits on.
@@ -2870,27 +2874,27 @@ export class Receptionist {
   }
 
   /**
-   * The backlog_next tool: the backlog item that matters most now, or every
-   * item about what `about` describes. `taken` collects them, so that a reply
-   * nobody hears puts them back.
+   * The backlog_next tool: the waiting item that matters most now. The user
+   * asking what is next ends the topic in hand, so what they answered is
+   * done with. `taken` collects the item, so that a reply nobody hears puts
+   * it back.
    */
-  private async backlogNext(taken: BacklogItem[], about: string | undefined): Promise<string> {
-    const took = await this.takeFromBacklog(about)
+  private async backlogNext(taken: BacklogItem[]): Promise<string> {
+    this.finishAnswered('the user asked what is next')
+    const took = await this.takeFromBacklog()
     taken.push(...took.items)
     return `backlog_next: ${took.described}`
   }
 
   /**
-   * The backlog item that matters most now, or every item about what `about`
-   * describes, as Jev judges it, taken off the backlog and described for the
-   * model. Every pick is logged, for checking Jev's judgement.
+   * The waiting item that matters most now, as Jev judges it, taken for a
+   * reply and described for the model. Every pick is logged, for checking
+   * Jev's judgement.
    */
-  private async takeFromBacklog(about: string | undefined, atPause = false): Promise<TakenItems> {
+  private async takeFromBacklog(atPause = false): Promise<TakenItems> {
     // At a pause, only what is not waiting for the user to speak: see `BacklogItem.waitsForUser`.
-    const all = this.deps.backlog.all()
-    const positions = all.flatMap((item, i) => atPause && item.waitsForUser ? [] : [i])
-    const items = positions.map(i => all[i])
-    if (!items.length) return { items: [], described: 'the backlog is empty.' }
+    const items = this.deps.backlog.all().filter(item => !item.status && !(atPause && item.waitsForUser))
+    if (!items.length) return { items: [], described: 'nothing on the backlog is waiting to be told.' }
     const now = Date.now()
     const agents = this.deps.agents()
     const handles = this.handles(agents)
@@ -2906,34 +2910,29 @@ export class Receptionist {
         const note = cache(item)
         return { text: item.text, age: ageWords(now - item.addedAt), ...(note && { cache: note }) }
       }),
-      ...(about !== undefined && { about }),
     }
     const pick = await pickNext(ctx, (c) => this.deps.judgeBacklog(c))
-    serverLog(`[receptionist] backlog_next${about !== undefined ? ' about' : ''}: ${pick.reason}, ` +
-      `took ${pick.indices.length ? pick.indices.map(i => i + 1).join(', ') : 'none'} of ${items.length}`)
-    this.deps.log({ event: 'backlog-next', ...pick, about: about ?? null, items: ctx.items })
-    const waiting = (count: number): string => `${count} ${count === 1 ? 'item is' : 'items are'} still waiting`
-    if (!pick.indices.length) {
-      this.trace('backlog-take', pick.reason === 'judge-failed'
-        ? 'Nothing taken off the backlog: it could not be searched just now'
-        : `Nothing on the backlog is about ${about}`)
-      const why = pick.reason === 'judge-failed' ? 'the backlog could not be searched just now' : `nothing on the backlog is about ${about}`
-      return { items: [], described: `${why}, so nothing was taken off it; ${waiting(items.length)}.` }
-    }
-    const took = this.deps.backlog.take(pick.indices.map(i => positions[i]))
-    if (!took.length) return { items: [], described: 'the backlog is empty.' }
-    const left = this.deps.backlog.size
-    this.trace('backlog-take', `Off the backlog${about !== undefined ? `, about ${about}` : ''}: ${took.map(item => item.text).join(' / ')}`,
-      `${took.length} taken, ${left} left.`)
-    const described = pick.indices.map(i => `${ctx.items[i].text} (set aside ${ctx.items[i].age})`)
-    const them = took.length === 1 ? 'it' : 'any of them'
+    serverLog(`[receptionist] backlog_next: ${pick.reason}, took ${pick.index + 1} of ${items.length}`)
+    this.deps.log({ event: 'backlog-next', ...pick, items: ctx.items })
+    const took = this.deps.backlog.take([items[pick.index].id])
+    if (!took.length) return { items: [], described: 'nothing on the backlog is waiting to be told.' }
+    const [item] = took
+    const left = this.deps.backlog.size - 1
+    this.trace('backlog-take', `From the backlog: ${item.text}`, `${left} more waiting.`)
     return {
       items: took,
-      described: `${took.length === 1 ? `${described[0]}.` : `${took.length} items:\n${described.map(text => `- ${text}`).join('\n')}\n`} ` +
-        `${took.length === 1 ? 'It is' : 'They are'} off the backlog now; ${left ? waiting(left) : 'nothing else is waiting'}. ` +
-        `If the user does not want ${them} now, add ${them === 'it' ? 'it' : 'those'} back with backlog_add, ` +
-        `and ${them === 'it' ? 'it' : 'they'} will not come up on ${them === 'it' ? 'its' : 'their'} own again until the user next speaks.`,
+      described: `${item.id}: ${item.text} (set aside ${ctx.items[pick.index].age}). ` +
+        `${left ? `${left} more ${left === 1 ? 'item is' : 'items are'} waiting` : 'Nothing else is waiting'}. ` +
+        `It stays on your backlog, brought up, until this topic is over. If the user wants it later, put it back with backlog_later.`,
     }
+  }
+
+  /** The topic in hand is over: what was brought up for it, and answered, is done with. */
+  private finishAnswered(why: string): void {
+    const finished = this.deps.backlog.finishAnswered()
+    if (!finished.length) return
+    this.deps.log({ event: 'backlog-finished', why, items: finished.map(item => item.text) })
+    this.trace('backlog-done', `Done with, since ${why}: ${finished.map(item => item.text).join(' / ')}`)
   }
 
   /**
@@ -2949,17 +2948,20 @@ export class Receptionist {
   }
 
   /**
-   * A reply has finished and Control is idle with something on its backlog:
-   * ask Jev whether the user is ready for it (backlog-pause.ts), and bring it
-   * up after as much quiet as the verdict asks — none, a moment, or long
-   * enough to end a topic — and never within `INTERRUPTION_QUIET_MS` of the
-   * user cutting Control off to talk. Anything that breaks the quiet
+   * A reply has finished and Control is idle with something on its backlog
+   * to bring up, or something it brought up that the user has answered: ask Jev whether
+   * the user is ready for something new (backlog-pause.ts). After as much
+   * quiet as the verdict asks — none, a moment, or long enough to end a
+   * topic — and never within `INTERRUPTION_QUIET_MS` of the user cutting
+   * Control off to talk, what was answered is done with, and the next item
+   * comes up. Anything that breaks the quiet
    * meanwhile — the user talking, an event, any other turn — moves `pauses`
    * on, and the item stays put. Every verdict is logged, for tuning.
    */
   private async maybePull(): Promise<void> {
     const pause = this.pauses
-    if (this.deps.backlog.held || !this.deps.backlog.ready || !this.quietSince(pause) || this.pauseJudged === pause) return
+    const backlog = this.deps.backlog
+    if (backlog.held || (!backlog.ready && !backlog.answered) || !this.quietSince(pause) || this.pauseJudged === pause) return
     this.pauseJudged = pause
     const verdict = await decidePause(pauseDialogue(this.deps.record.recent(RECAP_MESSAGES)), (c) => this.deps.judgePause(c))
     serverLog(`[receptionist] backlog pause: ${verdict.reason}` +
@@ -2974,7 +2976,9 @@ export class Receptionist {
     this.tracePause(verdict, wait)
     if (wait > 0) await this.deps.sleep(wait)
     if (!this.quietSince(pause) || this.deps.backlog.held) return
-    const pulled = await this.takeFromBacklog(undefined, true)
+    this.finishAnswered('the user went quiet after it')
+    if (!this.deps.backlog.ready) return
+    const pulled = await this.takeFromBacklog(true)
     if (!pulled.items.length) return
     // Choosing the item took a moment too.
     if (!this.quietSince(pause) || this.deps.backlog.held) {
@@ -2984,19 +2988,64 @@ export class Receptionist {
     await this.runTurn(undefined, pulled)
   }
 
-  /** Set an item aside, with the surfaces of the live agents its tokens name, so that their caches can be weighed later. */
-  private backlogAdd(text: string, waitsForUser = false): void {
+  /**
+   * Set an item aside, with the surfaces of the live agents its tokens name,
+   * so that their caches can be weighed later; or with `id`, rewrite that
+   * item in place. An `id` no longer on the list, or being said right now,
+   * adds the item afresh rather than losing it, and Control is told.
+   */
+  private backlogAdd(text: string, waitsForUser = false, id?: string): void {
     const live = this.deps.agents()
     const handles = this.handles(live)
     const agents = [...new Set([...text.matchAll(AGENT_TOKEN)].flatMap(([, ref]) => this.resolve(ref, handles, live) ?? []))]
-    const dropped = this.deps.backlog.add(text, Date.now(), agents, waitsForUser)
-    this.deps.log({ event: 'backlog-add', item: text, agents, size: this.deps.backlog.size, dropped, waitsForUser })
+    const rewritten = id === undefined ? undefined : this.deps.backlog.rewrite(id, text, agents, waitsForUser)
+    if (rewritten) {
+      this.deps.log({ event: 'backlog-rewrite', id, item: text, agents, waitsForUser })
+      this.trace('backlog-add', `Rewritten on the backlog: ${text}`, `${this.deps.backlog.size} waiting to be told.`)
+      return
+    }
+    const { item, dropped } = this.deps.backlog.add(text, Date.now(), agents, waitsForUser)
+    if (id !== undefined) {
+      const was = this.deps.backlog.get(id)
+      this.notes.push(`backlog_add could not rewrite ${id}: ${was ? 'it is being brought up in that reply' : 'it is no longer on your backlog'}, so the item was added as ${item.id}.`)
+    }
+    this.deps.log({ event: 'backlog-add', id: item.id, item: text, agents, size: this.deps.backlog.size, dropped, waitsForUser })
     this.trace('backlog-add', `Set aside for later: ${text}`,
-      `${this.deps.backlog.size} on the backlog now.${waitsForUser ? ' It waits until you next speak before it can come up again.' : ''}`)
+      `${this.deps.backlog.size} waiting to be told.${waitsForUser ? ' It waits until you next speak before it can come up again.' : ''}`)
     if (dropped.length) {
       this.trace('backlog-dropped', `Backlog full, so the oldest went: ${dropped.map(item => item.text).join(' / ')}`)
       this.notes.push(`Your backlog was full, so its oldest item was dropped: ${dropped.map(item => item.text).join('; ')}.`)
     }
+  }
+
+  /**
+   * Control keeping its backlog: closing items, putting off ones the user
+   * turned down, or saying which this reply brings up (into `taken`, so that
+   * a reply nobody hears puts them back). Ids it no longer has are reported
+   * in a note, so a wrong one is noticed rather than silently doing nothing.
+   */
+  private backlogKeep(tool: 'backlog_done' | 'backlog_later' | 'backlog_tell', ids: readonly string[], taken: BacklogItem[]): void {
+    const backlog = this.deps.backlog
+    const missing = ids.filter(id => !backlog.get(id))
+    const found = ids.filter(id => backlog.get(id))
+    if (tool === 'backlog_done') {
+      const closed = backlog.close(found)
+      // Closed in the reply that brings it up: not put back if that reply goes unheard.
+      for (const item of closed) if (taken.some(t => t.id === item.id)) taken.splice(taken.findIndex(t => t.id === item.id), 1)
+      if (closed.length) this.trace('backlog-done', `Closed on the backlog: ${closed.map(item => item.text).join(' / ')}`)
+    } else if (tool === 'backlog_later') {
+      const later = backlog.later(found)
+      // Put off in the reply that was to bring it up: that reply no longer does.
+      for (const item of later) if (taken.some(t => t.id === item.id)) taken.splice(taken.findIndex(t => t.id === item.id), 1)
+      if (later.length) this.trace('backlog-back', `Put off until you next speak: ${later.map(item => item.text).join(' / ')}`)
+    } else {
+      // Already raised, an item is the topic in hand: telling it again changes nothing.
+      const took = backlog.take(found)
+      taken.push(...took)
+      if (took.length) this.trace('backlog-take', `Brought up from the backlog: ${took.map(item => item.text).join(' / ')}`)
+    }
+    this.deps.log({ event: tool, ids, missing })
+    if (missing.length) this.notes.push(`${tool}: ${missing.join(', ')} ${missing.length === 1 ? 'is' : 'are'} not on your backlog; your backlog lists what is.`)
   }
 
   /** What the user missed while away, to disk as it changes: see pending-news.ts. */
@@ -3004,11 +3053,11 @@ export class Receptionist {
     this.events.keepAway({ missed: this.missed, returnNews: this.returnNews })
   }
 
-  /** Put back what backlog_next gave a reply nobody will hear. Empties `items`, so putting back twice is harmless. */
-  private putBack(items: BacklogItem[], why = 'the reply that brought it up was never heard'): void {
+  /** Put back what a turn took from the backlog for a reply nobody will hear. Empties `items`, so putting back twice is harmless. */
+  private putBack(items: BacklogItem[], why = 'the reply that brought it up was never heard', waitsForUser = false): void {
     const back = items.splice(0)
     if (!back.length) return
-    this.deps.backlog.restore(back)
+    this.deps.backlog.restore(back, waitsForUser)
     this.trace('backlog-back', `Back on the backlog, since ${why}: ${back.map(item => item.text).join(' / ')}`)
   }
 
@@ -3651,7 +3700,10 @@ export class Receptionist {
     // saw them: "{Kevin} is now Ruth." says Kevin.
     const { spoken, speakers, voices } = this.render(reply.say, agents)
     const froms = reply.say.map(part => part.from)
-    // Being said: what backlog_next gave it is the user's now. Cut off, the note says to set it aside again.
+    // A reply with nothing to say brought nothing up: back to waiting, until
+    // the user speaks, or the pause after it would only take it again.
+    if (!reply.say.length) this.putBack(taken, 'the reply that was to bring it up said nothing', true)
+    // Being said: what the turn took from the backlog is the user's now, the topic in hand.
     if (taken.length) this.broughtUp = true
     this.deps.backlog.settle(taken.splice(0))
     // And so is what the turn was about. A server that stops from here on says it was cut off: see carry-over.ts.

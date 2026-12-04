@@ -2097,7 +2097,7 @@ export interface ControlImage {
  */
 export type ControlTraceKind =
   | 'events' | 'requeued'
-  | 'backlog-add' | 'backlog-take' | 'backlog-back' | 'backlog-dropped' | 'backlog-wait'
+  | 'backlog-add' | 'backlog-take' | 'backlog-back' | 'backlog-done' | 'backlog-dropped' | 'backlog-wait'
   | 'watch' | 'fired' | 'unwatch'
   | 'unspoken' | 'cut-in' | 'stopped' | 'resumed'
   | 'failed' | 'compacted'

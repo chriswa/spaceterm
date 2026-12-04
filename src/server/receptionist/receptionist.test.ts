@@ -4506,27 +4506,78 @@ describe('Receptionist unarchive_agent', () => {
   })
 })
 
+/** What is on the backlog, by id and text, with where each stands. */
+const listed = (backlog: Backlog): string[] => backlog.all().map(item => `${item.id} ${item.text}${item.status ? ` (${item.status})` : ''}`)
+
 describe('Receptionist backlog', () => {
-  it('shows how many items are set aside on every turn while there are any, and not after', async () => {
+  it('shows the whole list, with ids, on every turn while there is anything on it, and not after', async () => {
     const h = harness({
       backlog: ['Leon finished; the user has not heard its report.'],
       replies: [
         (turn) => {
-          expect(turn.prompt).toContain('BACKLOG: 1 item set aside for later.')
+          expect(turn.prompt).toContain('BACKLOG, oldest first:\nb1: Leon finished; the user has not heard its report. (set aside 1 minute ago)')
           return reply([], [{ tool: 'backlog_next' }])
         },
         reply([{ from: 'control', text: 'Leon finished.' }]),
         (turn) => {
+          expect(turn.prompt).toContain('b1: Leon finished; the user has not heard its report. (brought up; the topic in hand)')
+          return reply([{ from: 'control', text: 'Sure.' }], [{ tool: 'backlog_done', ids: ['b1'] }])
+        },
+        (turn) => {
           expect(turn.prompt).not.toContain('BACKLOG')
-          return reply([{ from: 'control', text: 'Sure.' }])
+          return reply([{ from: 'control', text: 'Hi.' }])
         },
       ],
     })
     await h.receptionist.hear('thanks, that settles it', 'spoken')
     await flush()
+    await h.receptionist.hear('ok, got it', 'spoken')
+    await flush()
+    await h.receptionist.hear('hello', 'spoken')
+    await flush()
+    expect(h.turns).toHaveLength(4)
+  })
+
+  it('rewrites an item in place with newer news of the same thing', async () => {
+    const h = harness({
+      backlog: ['Dean asked two questions.', `{${KEVIN}} is blocked on a permission.`],
+      replies: [
+        reply([], [{ tool: 'backlog_add', id: 'b2', item: `{${KEVIN}} is blocked again, on a second permission.` }]),
+      ],
+    })
+    await h.receptionist.hear('anyway', 'spoken')
+    await flush()
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions.', `b2 {${KEVIN}} is blocked again, on a second permission.`])
+    expect(h.backlog.all()[1].agents).toEqual([KEVIN_ID])
+  })
+
+  it('adds an item afresh when the one it would rewrite is gone, and says so', async () => {
+    const h = harness({
+      backlog: ['Dean asked two questions.'],
+      replies: [
+        reply([], [{ tool: 'backlog_add', id: 'b7', item: 'Leon finished.' }, { tool: 'backlog_done', ids: ['b9'] }]),
+        (turn) => {
+          expect(turn.prompt).toContain('backlog_add could not rewrite b7: it is no longer on your backlog, so the item was added as b2.')
+          expect(turn.prompt).toContain('backlog_done: b9 is not on your backlog')
+          return reply([{ from: 'control', text: 'Sure.' }])
+        },
+      ],
+    })
+    await h.receptionist.hear('anyway', 'spoken')
+    await flush()
     await h.receptionist.hear('ok', 'spoken')
     await flush()
-    expect(h.turns).toHaveLength(3)
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions.', 'b2 Leon finished.'])
+  })
+
+  it('closes an item that is no longer true', async () => {
+    const h = harness({
+      backlog: ['Dean asked two questions.', 'Leon is blocked.'],
+      replies: [reply([], [{ tool: 'backlog_done', ids: ['b2'] }])],
+    })
+    await h.receptionist.hear('anyway', 'spoken')
+    await flush()
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions.'])
   })
 
   it('sets something aside silently, in the same step, as neither an action nor a lookup', async () => {
@@ -4535,7 +4586,7 @@ describe('Receptionist backlog', () => {
         reply([{ from: 'control', text: 'Will do.' }], [{ tool: 'monitor', agent: SALLY }]),
         reply([], [{ tool: 'backlog_add', item: `{${SALLY}} finished the login page.` }]),
         (turn) => {
-          expect(turn.prompt).toContain('BACKLOG: 1 item set aside for later.')
+          expect(turn.prompt).toContain(`b1: {${SALLY}} finished the login page. (set aside just now)`)
           expect(turn.prompt).not.toContain('NOT DONE')
           expect(turn.prompt).not.toContain('Your last actions')
           return reply([{ from: 'control', text: 'Yes.' }])
@@ -4554,7 +4605,7 @@ describe('Receptionist backlog', () => {
     await flush()
   })
 
-  it('gives Control the item Jev picks, and takes it off the backlog', async () => {
+  it('gives Control the item Jev picks, and keeps it as the topic in hand', async () => {
     const h = harness({
       backlog: ['Dean asked two questions.', 'Leon finished the go-quiet follow-up.', 'Sally is stuck on an error.'],
       judgeBacklog: async (ctx) => {
@@ -4565,49 +4616,57 @@ describe('Receptionist backlog', () => {
       replies: [
         reply([], [{ tool: 'backlog_next' }]),
         (turn) => {
-          expect(turn.prompt).toMatch(/backlog_next: Sally is stuck on an error\. \(set aside 1 minute ago\)\. It is off the backlog now; 2 items are still waiting\./)
+          expect(turn.prompt).toContain('backlog_next: b3: Sally is stuck on an error. (set aside 1 minute ago). 2 more items are waiting.')
           return reply([{ from: 'control', text: 'Sally is stuck. Two more things after that.' }])
         },
       ],
     })
     await h.receptionist.hear('thanks, that settles it', 'spoken')
     await flush()
-    expect(h.backlog.all().map(item => item.text)).toEqual(['Dean asked two questions.', 'Leon finished the go-quiet follow-up.'])
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions.', 'b2 Leon finished the go-quiet follow-up.', 'b3 Sally is stuck on an error. (raised)'])
   })
 
-  it('takes the one item about what the user asks about', async () => {
+  it('finishes what was in hand when the user asks what is next', async () => {
     const h = harness({
-      backlog: ['Dean asked two questions.', 'Leon finished the go-quiet follow-up.', 'Sally is stuck on an error.'],
-      judgeBacklog: async (ctx) => {
-        expect(ctx.about).toBe("Leon's go-quiet follow-up")
-        return [0.05, 0.9, 0.03]
-      },
+      backlog: ['Dean asked two questions.', 'Leon finished.'],
+      judgeBacklog: async () => [0.9, 0.1],
       replies: [
-        reply([], [{ tool: 'backlog_next', about: "Leon's go-quiet follow-up" }]),
-        (turn) => {
-          expect(turn.prompt).toContain('backlog_next: Leon finished the go-quiet follow-up. (set aside 2 minutes ago). It is off the backlog now; 2 items are still waiting.')
-          return reply([{ from: 'control', text: 'Leon finished it.' }])
-        },
+        reply([], [{ tool: 'backlog_next' }]),
+        reply([{ from: 'control', text: 'Dean asked you two things.' }]),
+        reply([], [{ tool: 'backlog_next' }]),
+        reply([{ from: 'control', text: 'Leon finished.' }]),
       ],
     })
-    await h.receptionist.hear('what happened with Leon?', 'spoken')
+    await h.receptionist.hear('what is next?', 'spoken')
     await flush()
-    expect(h.backlog.all().map(item => item.text)).toEqual(['Dean asked two questions.', 'Sally is stuck on an error.'])
+    await h.receptionist.hear('ok, and next?', 'spoken')
+    await flush()
+    expect(listed(h.backlog)).toEqual(['b2 Leon finished. (raised)'])
   })
 
-  it('takes every item about what the user asks about, and puts them all back if the reply goes unheard', async () => {
+  it('brings up the items Control picks itself when the user asks about them, raising them once heard', async () => {
+    const h = harness({
+      backlog: ['Dean asked two questions.', 'Leon finished the go-quiet follow-up.', 'Sally is stuck on an error.'],
+      judgeBacklog: async () => { throw new Error('Control picked these itself') },
+      replies: [
+        reply([{ from: 'control', text: 'Leon finished it, and Sally is stuck.' }], [{ tool: 'backlog_tell', ids: ['b2', 'b3'] }]),
+      ],
+    })
+    await h.receptionist.hear('what happened with Leon and Sally?', 'spoken')
+    await flush()
+    expect(h.turns).toHaveLength(1)
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions.', 'b2 Leon finished the go-quiet follow-up. (raised)', 'b3 Sally is stuck on an error. (raised)'])
+  })
+
+  it('puts back what Control picked to bring up if the reply goes unheard', async () => {
     let h: ReturnType<typeof harness> | undefined
     h = harness({
       abortsLand: false,
       backlog: ['Leon finished the go-quiet work.', 'Dean asked two questions.', 'Leon asked whether to restart the server.'],
-      judgeBacklog: async () => [0.8, 0.1, 0.7],
       replies: [
-        reply([], [{ tool: 'backlog_next', about: "Leon's go-quiet work" }]),
-        (turn) => {
-          expect(turn.prompt).toContain('backlog_next: 2 items:\n- Leon finished the go-quiet work. (set aside 3 minutes ago)\n- Leon asked whether to restart the server.')
-          expect(turn.prompt).toContain('They are off the backlog now; 1 item is still waiting. If the user does not want any of them now, add those back with backlog_add, and they will not come up on their own again until the user next speaks.')
+        () => {
           h!.receptionist.userSpeaking(true)
-          return reply([{ from: 'control', text: 'Two things from Leon.' }])
+          return reply([{ from: 'control', text: 'Two things from Leon.' }], [{ tool: 'backlog_tell', ids: ['b1', 'b3'] }])
         },
         reply([{ from: 'control', text: 'Go ahead.' }]),
       ],
@@ -4615,7 +4674,7 @@ describe('Receptionist backlog', () => {
     void h.receptionist.hear('where are we with Leon?', 'spoken')
     await flush()
     // The user started talking before the reply was said: the turn stopped, and the items went back at once.
-    expect(h.backlog.size).toBe(3)
+    expect(listed(h.backlog)).toEqual(['b1 Leon finished the go-quiet work.', 'b2 Dean asked two questions.', 'b3 Leon asked whether to restart the server.'])
     const answered = h.receptionist.hear('actually, wait', 'spoken')
     h.receptionist.userSpeaking(false)
     await answered
@@ -4623,21 +4682,22 @@ describe('Receptionist backlog', () => {
     expect(h.backlog.size).toBe(3)
   })
 
-  it('takes nothing when no item is the one Control asks for', async () => {
+  it('puts off an item the user turned down, in its place, without adding it again', async () => {
     const h = harness({
-      backlog: ['Dean asked two questions.', 'Leon finished.'],
-      judgeBacklog: async () => [0.1, 0.1],
+      backlog: ['Ivy is waiting on the user.', 'Leon finished.'],
+      judgeBacklog: async () => [0.9, 0.1],
       replies: [
-        reply([], [{ tool: 'backlog_next', about: 'the release notes' }]),
-        (turn) => {
-          expect(turn.prompt).toContain('backlog_next: nothing on the backlog is about the release notes, so nothing was taken off it; 2 items are still waiting.')
-          return reply([{ from: 'control', text: 'Nothing new on the release notes.' }])
-        },
+        reply([], [{ tool: 'backlog_next' }]),
+        reply([{ from: 'control', text: 'Ivy is waiting on you. Want to look?' }]),
+        reply([{ from: 'control', text: 'Later, then.' }], [{ tool: 'backlog_later', ids: ['b1'] }]),
       ],
     })
-    await h.receptionist.hear('any news on the release notes?', 'spoken')
+    await h.receptionist.hear('what is next?', 'spoken')
     await flush()
-    expect(h.backlog.size).toBe(2)
+    await h.receptionist.hear('not now', 'spoken')
+    await flush()
+    expect(listed(h.backlog)).toEqual(['b1 Ivy is waiting on the user.', 'b2 Leon finished.'])
+    expect(h.backlog.all()[0].waitsForUser).toBe(true)
   })
 
   it('notes the agents an item names, and warns Jev when one is about to go cold', async () => {
@@ -4660,7 +4720,7 @@ describe('Receptionist backlog', () => {
     expect(h.backlog.all()[1].agents).toEqual([KEVIN_ID])
     await h.receptionist.hear('done with that', 'spoken')
     await flush()
-    expect(h.backlog.all().map(item => item.text)).toEqual(['Dean asked two questions.'])
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions.', `b2 {${KEVIN}} finished the water simulation. (raised)`])
   })
 
   it('gives the oldest item when Jev cannot say', async () => {
@@ -4669,14 +4729,14 @@ describe('Receptionist backlog', () => {
       replies: [
         reply([], [{ tool: 'backlog_next' }]),
         (turn) => {
-          expect(turn.prompt).toContain('backlog_next: Dean asked two questions.')
+          expect(turn.prompt).toContain('backlog_next: b1: Dean asked two questions.')
           return reply([{ from: 'control', text: 'Dean asked you two things.' }])
         },
       ],
     })
     await h.receptionist.hear('done with that', 'spoken')
     await flush()
-    expect(h.backlog.all().map(item => item.text)).toEqual(['Leon finished.'])
+    expect(listed(h.backlog)).toEqual(['b1 Dean asked two questions. (raised)', 'b2 Leon finished.'])
   })
 
   it('puts the item back when the reply that would bring it up is never heard', async () => {
@@ -4692,7 +4752,7 @@ describe('Receptionist backlog', () => {
           return reply([{ from: 'control', text: 'Leon finished.' }])
         },
         (turn) => {
-          expect(turn.prompt).toContain('BACKLOG: 1 item set aside for later.')
+          expect(turn.prompt).toContain('b1: Leon finished. (set aside 1 minute ago)')
           return reply([{ from: 'control', text: 'Go ahead.' }])
         },
       ],
@@ -4706,7 +4766,7 @@ describe('Receptionist backlog', () => {
     await answered
     await flush()
     expect(said(h).some(text => text.includes('Leon finished'))).toBe(false)
-    expect(h.backlog.all().map(item => item.text)).toEqual(['Leon finished.'])
+    expect(listed(h.backlog)).toEqual(['b1 Leon finished.'])
   })
 
   it('keeps news set aside mid-topic in front of Control until the topic is wrapped up', async () => {
@@ -4720,7 +4780,7 @@ describe('Receptionist backlog', () => {
         reply([], [{ tool: 'backlog_add', item: `{${SALLY}} finished; the user has not heard its report.` }]),
         (turn) => {
           expect(turn.prompt).toContain('THE USER SAYS: Yeah.')
-          expect(turn.prompt).toContain('BACKLOG: 1 item set aside for later.')
+          expect(turn.prompt).toContain(`b1: {${SALLY}} finished; the user has not heard its report.`)
           return reply([], [{ tool: 'backlog_next' }])
         },
         (turn) => {
@@ -4779,7 +4839,7 @@ describe('Receptionist backlog at a pause', () => {
       replies: [
         reply([{ from: 'control', text: 'Good.' }]),
         (turn) => {
-          expect(turn.prompt).toContain('FROM YOUR BACKLOG: the user has finished with the last topic and gone quiet, so this was taken off your backlog for you to bring up now: Leon finished. (set aside 1 minute ago). It is off the backlog now; nothing else is waiting.')
+          expect(turn.prompt).toContain('FROM YOUR BACKLOG: the user has finished with the last topic and gone quiet, so this item was taken from your backlog for you to bring up now: b1: Leon finished. (set aside 1 minute ago). Nothing else is waiting.')
           return reply([{ from: 'control', text: 'Leon finished.' }])
         },
       ],
@@ -4848,11 +4908,11 @@ describe('Receptionist backlog at a pause', () => {
         reply([{ from: 'control', text: 'Good.' }]),
         (turn) => {
           expect(turn.prompt).toContain('FROM YOUR BACKLOG')
-          return reply([], [{ tool: 'backlog_add', item: 'Ivy is waiting on the user.' }])
+          return reply([], [{ tool: 'backlog_later', ids: ['b1'] }])
         },
         reply([{ from: 'control', text: 'Sure.' }]),
         (turn) => {
-          expect(turn.prompt).toContain('FROM YOUR BACKLOG: the user has finished with the last topic and gone quiet, so this was taken off your backlog for you to bring up now: Ivy is waiting on the user.')
+          expect(turn.prompt).toContain('FROM YOUR BACKLOG: the user has finished with the last topic and gone quiet, so this item was taken from your backlog for you to bring up now: b1: Ivy is waiting on the user.')
           return reply([{ from: 'control', text: 'Ivy is waiting on you.' }])
         },
       ],
@@ -4867,6 +4927,40 @@ describe('Receptionist backlog at a pause', () => {
     expect(h.backlog.size).toBe(0)
   })
 
+  it('keeps what it brought up until the user has answered and gone quiet, then is done with it', async () => {
+    const h = harness({
+      backlog: ['Leon finished.'],
+      judgePause: async () => READY_NOW,
+      replies: [
+        reply([{ from: 'control', text: 'Good.' }]),
+        reply([{ from: 'control', text: 'Leon finished. Want its report?' }]),
+        reply([{ from: 'control', text: 'Here it is.' }]),
+      ],
+    })
+    await h.receptionist.hear('thanks, that settles it', 'spoken')
+    await flush()
+    // Brought up, and a pause after it, but the user has not answered: still in hand.
+    expect(listed(h.backlog)).toEqual(['b1 Leon finished. (raised)'])
+    await h.receptionist.hear('sure', 'spoken')
+    await flush()
+    expect(listed(h.backlog)).toEqual([])
+  })
+
+  it('puts an item back to wait for the user when the reply that was to bring it up says nothing', async () => {
+    const h = harness({
+      backlog: ['Leon finished.'],
+      judgePause: async () => READY_NOW,
+      replies: [
+        reply([{ from: 'control', text: 'Good.' }]),
+        reply([]),
+      ],
+    })
+    await h.receptionist.hear('thanks, that settles it', 'spoken')
+    await flush()
+    expect(h.turns).toHaveLength(2)
+    expect(h.backlog.all()).toEqual([expect.objectContaining({ id: 'b1', text: 'Leon finished.', waitsForUser: true })])
+  })
+
   it('keeps an item the user turned down from coming up at the next pause', async () => {
     const h = harness({
       backlog: ['Ivy is waiting on the user.'],
@@ -4874,7 +4968,7 @@ describe('Receptionist backlog at a pause', () => {
       replies: [
         reply([{ from: 'control', text: 'Good.' }]),
         reply([{ from: 'control', text: 'Ivy is waiting on you. Want to look?' }]),
-        reply([{ from: 'control', text: 'Put Ivy back on the backlog.' }], [{ tool: 'backlog_add', item: 'Ivy is waiting on the user; not now.' }]),
+        reply([{ from: 'control', text: 'Put Ivy back on the backlog.' }], [{ tool: 'backlog_later', ids: ['b1'] }]),
       ],
     })
     await h.receptionist.hear('thanks, that settles it', 'spoken')
@@ -4883,7 +4977,7 @@ describe('Receptionist backlog at a pause', () => {
     await h.receptionist.hear('not yet, put it back', 'spoken')
     await flush()
     expect(h.turns).toHaveLength(3)
-    expect(h.backlog.all()).toEqual([expect.objectContaining({ text: 'Ivy is waiting on the user; not now.', waitsForUser: true })])
+    expect(h.backlog.all()).toEqual([expect.objectContaining({ id: 'b1', text: 'Ivy is waiting on the user.', waitsForUser: true })])
   })
 
   it('leaves the item when the backlog is held during the pause', async () => {
@@ -5070,7 +5164,7 @@ describe('Receptionist backlog at a pause', () => {
     await h.receptionist.hear('thanks', 'spoken')
     await flush()
     expect(h.turns).toHaveLength(2)
-    expect(h.backlog.all().map(item => item.text)).toEqual(['Leon finished.'])
+    expect(listed(h.backlog)).toEqual(['b1 Leon finished.'])
   })
 
   it('keeps what was set aside about an agent when the user types into it themselves', async () => {
@@ -5208,7 +5302,7 @@ describe("Receptionist: the transcript's activity log", () => {
     await flush()
     expect(lines(h).filter(line => /^backlog-(add|take|back)/.test(line))).toEqual([
       `backlog-add: Set aside for later: {${SALLY}} finished the login form.`,
-      'backlog-take: Off the backlog: Leon finished.',
+      'backlog-take: From the backlog: Leon finished.',
       'backlog-back: Back on the backlog, since the reply that brought it up was never heard: Leon finished.',
     ])
   })

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import { blockedBrief, blockingPrompt, describeBlock, isBlocked } from './blocked'
-import { renderBlocked, renderTurnBody, splitTurnBody } from './prompt'
+import { renderBacklog, renderBlocked, renderTurnBody, splitTurnBody } from './prompt'
 import { asNodeId } from '../../shared/ids'
 
 /** Molly's PermissionRequest hook payload on 2026-11-01, trimmed to the fields that matter. */
@@ -65,7 +65,7 @@ describe('blocked', () => {
 
   it('keeps the line out of the words the transcript shows the user said', () => {
     const blocked = [{ nodeId: asNodeId('a'), token: '{Molly:coral-moose}', state: 'waiting_permission' as const }]
-    const body = renderTurnBody([], 'where can I eat?', undefined, undefined, 2, ['{Ethan:polar-cliff}'], undefined, blocked)
+    const body = renderTurnBody([], 'where can I eat?', undefined, undefined, renderBacklog([{ id: 'b1', text: 'Leon finished.', addedAt: 0 }], 60_000), ['{Ethan:polar-cliff}'], undefined, blocked)
     expect(body).toContain('WAITING ON THE USER')
     expect(splitTurnBody(body)?.heard).toBe('where can I eat?')
   })
