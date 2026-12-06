@@ -115,7 +115,7 @@ import { Earwig } from './earwig'
 import { aiSpendRunner } from './ai-spend'
 import { currentTime, utcOffsetMinutes } from './receptionist/current-time'
 import { CronJobs } from './receptionist/cron-jobs'
-import { RECEPTIONIST_NAME } from './receptionist/name-voice-table'
+import { RECEPTIONIST_NAME, type VoiceGender } from './receptionist/name-voice-table'
 import { readWakeLimit } from './receptionist/wake-limit'
 import { nodesNearView, type NearbyNode } from './receptionist/nearby'
 import type { RosterAgent } from './receptionist/roster'
@@ -1140,6 +1140,13 @@ function receptionistView(): { view: CameraBounds; nodes: NearbyNode[] } | undef
   return view ? { view, nodes: nodesNearView(stateManager.getNodes(), view) } : undefined
 }
 
+/** Give a surface's agent a name of `gender`, the receptionist or the agent itself, and tell every client. */
+function setAgentName(nodeId: NodeId, name: string, gender: VoiceGender): ReturnType<NameRegistry['setName']> {
+  const result = agentNames.setName(nodeId, name, gender)
+  if (result.ok) broadcastToAll({ type: 'agent-names', names: agentNameMap() })
+  return result
+}
+
 function agentNameMap(): Record<string, string> {
   const names: Record<string, string> = {}
   for (const name of agentNames.assignedNames()) {
@@ -1716,7 +1723,8 @@ for (const { modId, capability } of modRegistry.unprovidedCapabilities()) {
 const scriptApi = new ScriptApi({
   getNode: (nodeId) => stateManager.getNode(nodeId),
   // Undefined until startup builds the registry; scripts can connect before then.
-  getAgentName: (nodeId) => agentNames?.get(nodeId)?.name,
+  getAgentName: (nodeId) => agentNames?.get(nodeId),
+  setAgentName: (nodeId, name, gender) => agentNames ? setAgentName(nodeId, name, gender) : undefined,
   getNodeIdForSession: (surfaceId) => stateManager.getNodeIdForSession(surfaceId),
   getNearestTerminalAncestor: (nodeId) => stateManager.getNearestTerminalAncestor(nodeId),
   log: (line) => serverLog(line),
@@ -4128,11 +4136,7 @@ async function startServer(): Promise<void> {
       touch: (nodeId) => agentNames.touch(nodeId),
       byName: (name) => agentNames.byName(name),
       nameProblem: (nodeId, name) => agentNames.nameProblem(nodeId, name),
-      setName: (nodeId, name, gender) => {
-        const result = agentNames.setName(nodeId, name, gender)
-        if (result.ok) broadcastToAll({ type: 'agent-names', names: agentNameMap() })
-        return result
-      },
+      setName: setAgentName,
     },
     askAgent: async (nodeId, prompt) => {
       // The plugin identifies itself by the surface's current PTY session id.

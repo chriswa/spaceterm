@@ -23,9 +23,12 @@
  *   spaceterm-cli set-stamp <node-id> <none|star|bang>                 # mark a card (bang shows as Urgent)
  *   spaceterm-cli add-browser <parent-id> <url> [--profile chrome|isolated] [--x X --y Y]  # web page card; prints its id
  *   spaceterm-cli navigate-browser <node-id> <url>                     # send a browser card elsewhere
+ *   spaceterm-cli agent-name <node-id>                                 # {"name","voice","gender"}, or {} if none
+ *   spaceterm-cli set-agent-name <node-id> <name> --gender feminine|masculine  # name it; prints the same
  *
  * Environment:
  *   SPACETERM_NODE_ID   — set automatically in PTY sessions
+ *   SPACETERM_SURFACE_ID — the PTY session id, also set there; the agent-name commands take it as <node-id>
  *   SPACETERM_HOME      — socket directory (default: ~/.spaceterm)
  */
 
@@ -285,6 +288,20 @@ async function setStamp(nodeId: string, stamp: string): Promise<void> {
   process.stdout.write(JSON.stringify({ ok: reply.ok }) + '\n')
 }
 
+/** A surface's agent name and voice as JSON, `{}` when it has none. Never gives it one. */
+async function agentName(surface: string): Promise<void> {
+  const reply = await oneshot({ type: 'script-get-agent-name', seq: 1, surface }, 'script-get-agent-name-result')
+  if (reply.error) fatal(reply.error)
+  process.stdout.write(JSON.stringify(reply.agent ?? {}) + '\n')
+}
+
+async function setAgentName(surface: string, name: string, gender: string): Promise<void> {
+  if (gender !== 'feminine' && gender !== 'masculine') fatal('--gender must be feminine or masculine')
+  const reply = await oneshot({ type: 'script-set-agent-name', seq: 1, surface, name, gender }, 'script-set-agent-name-result')
+  if (reply.error) fatal(reply.error)
+  process.stdout.write(JSON.stringify(reply.agent) + '\n')
+}
+
 /**
  * Fire a custom event at the automation cards whose trigger is `eventId`.
  * The payload is parsed here, so a typo in the JSON fails loudly instead of
@@ -484,7 +501,15 @@ function printUsage(): void {
                                                            Open a web page in a card; prints its id. chrome
                                                            (the default) is the user's own signed-in Chrome
   spaceterm-cli navigate-browser <node-id> <url>           Send a browser card to another address
+  spaceterm-cli agent-name <node-id>                       The surface's agent name and voice as JSON
+                                                           ({"name","voice","gender"}), or {} if it has
+                                                           none yet; never gives it one
+  spaceterm-cli set-agent-name <node-id> <name> --gender feminine|masculine
+                                                           Name the surface's agent, with a voice of that
+                                                           gender; prints the same JSON. Refused for a name
+                                                           another live surface has or sounds like
 
+  For agent-name and set-agent-name, <node-id> may be $SPACETERM_SURFACE_ID.
   <content> and --prompt read stdin when given as -. A trigger is a cron
   expression or a custom_ event id; --overlap is ${AUTOMATION_OVERLAPS.join(', ')}.
   An automation card starts switched off unless given --enabled true.
@@ -600,6 +625,19 @@ switch (command) {
     if (args.length !== 3) { printUsage(); process.exit(1) }
     setStamp(args[1], args[2]).catch((err) => fatal(err.message))
     break
+
+  case 'agent-name':
+    if (args.length !== 2) { printUsage(); process.exit(1) }
+    agentName(args[1]).catch((err) => fatal(err.message))
+    break
+
+  case 'set-agent-name': {
+    const { positional, options } = parseOptions(args.slice(1), ['gender'])
+    const gender = options.get('gender')
+    if (positional.length !== 2 || gender === undefined) { printUsage(); process.exit(1) }
+    setAgentName(positional[0], positional[1], gender).catch((err) => fatal(err.message))
+    break
+  }
 
   case 'subscribe': {
     let events: ScriptEvent[] | undefined

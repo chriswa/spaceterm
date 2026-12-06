@@ -20,6 +20,9 @@ import {
   type AutomationPatch,
 } from '../shared/automation'
 import type { IncomingAutomationEvent } from './automation-event-log'
+import type { NameProblem } from './receptionist/name-registry'
+import type { NamedVoice, VoiceGender } from './receptionist/name-voice-table'
+import { RECEPTIONIST_NAME } from './receptionist/name-voice-table'
 
 /** What this build serves on the scripts socket. */
 const SCRIPT_PROTOCOL_RANGE = { min: MIN_SCRIPT_PROTOCOL_VERSION, current: SCRIPT_PROTOCOL_VERSION }
@@ -93,8 +96,14 @@ export interface CardPosition {
 
 export interface ScriptHost {
   getNode(nodeId: NodeId): NodeData | undefined
-  /** The surface's agent name, if it has one. Must never assign one. */
-  getAgentName(nodeId: NodeId): string | undefined
+  /** The surface's agent name and voice, if it has them. Must never assign one. */
+  getAgentName(nodeId: NodeId): NamedVoice | undefined
+  /**
+   * Give the surface's agent `name`, as a name of `gender` (the registry's
+   * `setName`, which keeps names distinct). Undefined while the registry is
+   * not loaded yet.
+   */
+  setAgentName(nodeId: NodeId, name: string, gender: VoiceGender): { ok: true; named: NamedVoice } | { ok: false; problem: NameProblem } | undefined
   /** Resolve a pty-level SPACETERM_SURFACE_ID to the stable node id. */
   getNodeIdForSession(surfaceId: PtySessionId): NodeId | undefined
   /** Nearest ancestor that is a terminal, skipping title/markdown cards. */
@@ -209,6 +218,8 @@ const REQUIRED_CAPABILITY: { readonly [T in ScriptMessage['type']]: ModCapabilit
   'script-add-browser': 'write-nodes',
   'script-navigate-browser': 'write-nodes',
   'script-archive': 'archive-nodes',
+  'script-get-agent-name': 'read-nodes',
+  'script-set-agent-name': 'write-nodes',
 }
 
 /** Why a script's event cannot be fired, or undefined when it can. */
@@ -220,6 +231,23 @@ function fireEventError(eventId: unknown, payload: unknown): string | undefined 
     return `payload is larger than ${MAX_EVENT_PAYLOAD_BYTES} bytes of JSON`
   }
   return undefined
+}
+
+/** An assignment as a script is given it. */
+function agentVoice(named: NamedVoice): { name: string; voice: string; gender: VoiceGender } {
+  return { name: named.name, voice: named.voice, gender: named.gender }
+}
+
+/** Why `name` was refused, in words for the agent that asked for it. */
+function nameProblemText(name: string, problem: NameProblem): string {
+  switch (problem.kind) {
+    case 'not-a-name': return `"${name}" is not a name: it must be one word of 2 to 20 letters`
+    case 'reserved': return `"${name}" is ${RECEPTIONIST_NAME}'s own name`
+    case 'taken': return problem.name.toLowerCase() === name.trim().toLowerCase()
+      ? `"${problem.name}" is taken by another live surface (${problem.by.slice(0, 8)})`
+      : `"${name}" sounds like "${problem.name}", which another live surface (${problem.by.slice(0, 8)}) has`
+    default: return unhandledVariant(problem)
+  }
 }
 
 /** A script's card position: both coordinates, neither, or why it is unusable. */
@@ -308,6 +336,17 @@ export class ScriptApi {
     return delivered
   }
 
+  /**
+   * The node a script means by `surface`: a node id, or a pty session id such
+   * as an agent's own SPACETERM_SURFACE_ID, which a restart makes differ from
+   * its node's id.
+   */
+  private surfaceNode(surface: string): NodeId | undefined {
+    if (typeof surface !== 'string' || !surface) return undefined
+    const asNode = surface as NodeId
+    return this.host.getNode(asNode) ? asNode : this.host.getNodeIdForSession(surface as PtySessionId)
+  }
+
   handle(connection: ScriptConnection, msg: ScriptMessage): void {
     const reply = (response: ScriptResponse): void => {
       connection.send(response)
@@ -377,7 +416,7 @@ export class ScriptApi {
         }
         // Archived children can be arbitrarily large and are of no use to a
         // script; the protocol types the field as [] so this is not lossy.
-        const agentName = this.host.getAgentName(node.id)
+        const agentName = this.host.getAgentName(node.id)?.name
         reply({
           type: 'script-get-node-result',
           seq: msg.seq,
@@ -481,7 +520,7 @@ export class ScriptApi {
 
       case 'script-get-location': {
         const nodeId = msg.surfaceId ? this.host.getNodeIdForSession(msg.surfaceId) : undefined
-        const askedBy = (nodeId && this.host.getAgentName(nodeId)) ?? (nodeId ? `surface ${nodeId.slice(0, 8)}` : 'a script')
+        const askedBy = (nodeId && this.host.getAgentName(nodeId)?.name) ?? (nodeId ? `surface ${nodeId.slice(0, 8)}` : 'a script')
         this.host.getLocation(askedBy).then(
           ({ device, fix }) => reply({ type: 'script-get-location-result', seq: msg.seq, location: { ...fix, device } }),
           (err: unknown) => reply({ type: 'script-get-location-result', seq: msg.seq, error: err instanceof Error ? err.message : String(err) })
@@ -614,6 +653,32 @@ export class ScriptApi {
         if (!this.host.getNode(msg.nodeId)) return fail('unknown-node')
         this.host.setStamp(msg.nodeId, msg.stamp)
         reply({ type: 'script-set-stamp-result', seq: msg.seq, ok: true })
+        return
+      }
+
+      case 'script-get-agent-name': {
+        const nodeId = this.surfaceNode(msg.surface)
+        if (!nodeId) {
+          reply({ type: 'script-get-agent-name-result', seq: msg.seq, error: 'no surface is known by that id' })
+          return
+        }
+        const named = this.host.getAgentName(nodeId)
+        reply({ type: 'script-get-agent-name-result', seq: msg.seq, ...(named ? { agent: agentVoice(named) } : {}) })
+        return
+      }
+
+      case 'script-set-agent-name': {
+        const fail = (error: string): void => reply({ type: 'script-set-agent-name-result', seq: msg.seq, error })
+        if (msg.gender !== 'feminine' && msg.gender !== 'masculine') return fail('gender must be feminine or masculine')
+        if (typeof msg.name !== 'string') return fail('name must be a string')
+        const nodeId = this.surfaceNode(msg.surface)
+        if (!nodeId) return fail('no surface is known by that id')
+        if (this.host.getNode(nodeId)?.type !== 'terminal') return fail('only a terminal surface has an agent name')
+        const result = this.host.setAgentName(nodeId, msg.name, msg.gender)
+        if (!result) return fail('agent names are not loaded yet: try again in a moment')
+        if (!result.ok) return fail(nameProblemText(msg.name, result.problem))
+        this.host.log(`[scripts] surface ${nodeId.slice(0, 8)} named itself ${result.named.name} (${result.named.voice})`)
+        reply({ type: 'script-set-agent-name-result', seq: msg.seq, agent: agentVoice(result.named) })
         return
       }
 

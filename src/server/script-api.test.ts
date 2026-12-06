@@ -6,6 +6,8 @@ import type { ModCapability } from '../shared/mod-manifest'
 import type { Located } from './location-broker'
 import type { IncomingAutomationEvent } from './automation-event-log'
 import type { AutomationPatch } from '../shared/automation'
+import { NameRegistry } from './receptionist/name-registry'
+import type { NamedVoice, VoiceGender } from './receptionist/name-voice-table'
 import type { BrowserProfile } from '../shared/browser'
 import type { NodeData, NodeStamp, TerminalNodeData } from '../shared/state'
 import { asNodeId, asPtySessionId, ROOT_NODE_ID, type NodeId, type PtySessionId } from '../shared/ids'
@@ -92,10 +94,15 @@ class FakeHost implements ScriptHost {
     return this
   }
 
-  readonly agentNames = new Map<NodeId, string>()
+  /** The real registry, kept in memory: its rules are what a script sees. */
+  readonly names = new NameRegistry({ isLive: (id) => this.nodes.has(id), store: { load: () => undefined, save: () => {} } })
+  namesLoaded = true
 
   getNode(nodeId: NodeId): NodeData | undefined { return this.nodes.get(nodeId) }
-  getAgentName(nodeId: NodeId): string | undefined { return this.agentNames.get(nodeId) }
+  getAgentName(nodeId: NodeId): NamedVoice | undefined { return this.names.get(nodeId) }
+  setAgentName(nodeId: NodeId, name: string, gender: VoiceGender): ReturnType<ScriptHost['setAgentName']> {
+    return this.namesLoaded ? this.names.setName(nodeId, name, gender) : undefined
+  }
   getNodeIdForSession(surfaceId: PtySessionId): NodeId | undefined { return this.sessionToNode.get(surfaceId) }
   getNearestTerminalAncestor(): NodeId | undefined { return this.nearestAncestor }
   shipIt(sessionId: PtySessionId, text: string, submit: boolean): void { this.shipped.push({ sessionId, text, submit }) }
@@ -280,7 +287,7 @@ describe('script-get-node', () => {
   it("includes the agent's name when it has one", () => {
     const h = harness((host) => {
       host.add(terminal({ id: 'a' }))
-      host.agentNames.set(nid('a'), 'Kevin')
+      host.names.setName(nid('a'), 'Kevin', 'masculine')
     })
     h.send({ type: 'script-get-node', seq: 1, nodeId: nid('a') })
     expect(h.conn.only).toMatchObject({ agentName: 'Kevin', node: { id: 'a' } })
@@ -610,13 +617,83 @@ describe('script-fire-event', () => {
   })
 })
 
+describe('script-get-agent-name', () => {
+  it('answers with none for a surface not named yet, and does not name it', () => {
+    const h = harness((host) => host.add(terminal({ id: 'a' })))
+    h.send({ type: 'script-get-agent-name', seq: 1, surface: nid('a') })
+    expect(h.conn.only).toEqual({ type: 'script-get-agent-name-result', seq: 1 })
+    expect(h.host.names.get(nid('a'))).toBeUndefined()
+  })
+
+  it("gives the name, voice and gender, found by the agent's own pty session id", () => {
+    const h = harness((host) => {
+      host.add(terminal({ id: 'a', sessionId: sid('pty-a') }))
+      host.names.setName(nid('a'), 'Kevin', 'masculine')
+    })
+    h.send({ type: 'script-get-agent-name', seq: 2, surface: sid('pty-a') })
+    expect(h.conn.only).toMatchObject({ type: 'script-get-agent-name-result', seq: 2, agent: { name: 'Kevin', gender: 'masculine' } })
+    expect(typeof (h.conn.only.agent as { voice: unknown }).voice).toBe('string')
+  })
+
+  it('refuses an id that is no surface', () => {
+    const h = harness()
+    h.send({ type: 'script-get-agent-name', seq: 3, surface: nid('nope') })
+    expect(h.conn.only).toEqual({ type: 'script-get-agent-name-result', seq: 3, error: 'no surface is known by that id' })
+  })
+})
+
+describe('script-set-agent-name', () => {
+  it('names the surface with a voice of that gender, and the name is then read back', () => {
+    const h = harness((host) => host.add(terminal({ id: 'a', sessionId: sid('pty-a') })))
+    h.send({ type: 'script-set-agent-name', seq: 1, surface: sid('pty-a'), name: 'priya', gender: 'feminine' })
+    const agent = h.conn.only.agent as { name: string; voice: string; gender: string }
+    expect(agent).toMatchObject({ name: 'Priya', gender: 'feminine' })
+    expect(h.host.names.get(nid('a'))).toEqual(agent)
+  })
+
+  it('refuses a name another live surface has, or one that sounds like it, changing nothing', () => {
+    const h = harness((host) => {
+      host.add(terminal({ id: 'a' })).add(terminal({ id: 'b' }))
+      host.names.setName(nid('a'), 'Dean', 'masculine')
+    })
+    h.send({ type: 'script-set-agent-name', seq: 1, surface: nid('b'), name: 'Dean', gender: 'masculine' })
+    expect(h.conn.only.error).toMatch(/"Dean" is taken by another live surface/)
+    expect(h.host.names.get(nid('b'))).toBeUndefined()
+  })
+
+  it('refuses the receptionist\'s own name, a non-name, a bad gender and a non-terminal', () => {
+    const errors = ([
+      [{ name: 'Control', gender: 'feminine' }, 'a'],
+      [{ name: 'two words', gender: 'feminine' }, 'a'],
+      [{ name: 'Priya', gender: 'other' }, 'a'],
+      [{ name: 'Priya', gender: 'feminine' }, 'm'],
+    ] as const).map(([fields, surface]) => {
+      const h = harness((host) => host.add(terminal({ id: 'a' })).add(card('markdown', 'm')))
+      h.send({ type: 'script-set-agent-name', seq: 1, surface: nid(surface), ...fields } as ScriptMessage)
+      return h.conn.only.error
+    })
+    expect(errors).toEqual([
+      '"Control" is Control\'s own name',
+      '"two words" is not a name: it must be one word of 2 to 20 letters',
+      'gender must be feminine or masculine',
+      'only a terminal surface has an agent name',
+    ])
+  })
+
+  it('says so while the names are not loaded', () => {
+    const h = harness((host) => { host.add(terminal({ id: 'a' })); host.namesLoaded = false })
+    h.send({ type: 'script-set-agent-name', seq: 1, surface: nid('a'), name: 'Priya', gender: 'feminine' })
+    expect(h.conn.only.error).toMatch(/not loaded yet/)
+  })
+})
+
 describe('script-get-location', () => {
   const fix = { latitude: 49.28, longitude: -123.12, accuracyMeters: 8, timestamp: 1000 }
 
   it('replies with the fix and the device it came from, naming the asking agent in the log', async () => {
     const h = harness((host) => {
       host.add(terminal({ id: 'a', sessionId: sid('pty-a') }))
-      host.agentNames.set(nid('a'), 'Kevin')
+      host.names.setName(nid('a'), 'Kevin', 'masculine')
       host.locateResult = Promise.resolve({ device: 'iPhone', fix })
     })
     h.send({ type: 'script-get-location', seq: 3, surfaceId: sid('pty-a') })

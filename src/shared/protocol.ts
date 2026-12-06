@@ -2436,6 +2436,43 @@ export interface ScriptNavigateBrowserMessage {
   url: string
 }
 
+/**
+ * A surface's agent name and the voice it is spoken in, as the receptionist
+ * keeps them (receptionist/name-registry.ts): sticky per surface, no two
+ * sounding alike, and the voice always of the name's gender.
+ */
+export interface ScriptAgentVoice {
+  name: string
+  /** The Kokoro voice id, as Voice Operator's `/v1/speech` takes it. */
+  voice: string
+  gender: 'feminine' | 'masculine'
+}
+
+/**
+ * A surface's current agent name and voice. Never gives it one: a surface the
+ * receptionist has not named yet answers with none. `surface` is a node id or
+ * the caller's own SPACETERM_SURFACE_ID (a pty session id).
+ */
+export interface ScriptGetAgentNameMessage {
+  type: 'script-get-agent-name'
+  seq: number
+  surface: NodeId | PtySessionId
+}
+
+/**
+ * Give a terminal surface's agent `name`, as a name of `gender`: its voice is
+ * kept if already that gender, otherwise replaced by one that is. Refused, with
+ * nothing changed, for a name that is not one word, is the receptionist's own,
+ * or is held by (or sounds like) another live surface's.
+ */
+export interface ScriptSetAgentNameMessage {
+  type: 'script-set-agent-name'
+  seq: number
+  surface: NodeId | PtySessionId
+  name: string
+  gender: 'feminine' | 'masculine'
+}
+
 export type ScriptMessage =
   | ScriptModEmitMessage
   | ScriptHelloMessage
@@ -2459,6 +2496,8 @@ export type ScriptMessage =
   | ScriptSetStampMessage
   | ScriptAddBrowserMessage
   | ScriptNavigateBrowserMessage
+  | ScriptGetAgentNameMessage
+  | ScriptSetAgentNameMessage
 
 // --- Script socket responses ---
 
@@ -2573,6 +2612,14 @@ export interface ScriptArchiveResult {
   error?: string
 }
 
+/** A surface's agent name and voice: absent when it has none (get) or on error. */
+export interface ScriptAgentNameResult {
+  type: 'script-get-agent-name-result' | 'script-set-agent-name-result'
+  seq: number
+  agent?: ScriptAgentVoice
+  error?: string
+}
+
 export type ScriptResponse =
   | ScriptModEmitResult
   | ScriptAddCardResult
@@ -2588,6 +2635,7 @@ export type ScriptResponse =
   | ScriptFireEventResult
   | ScriptGetLocationResult
   | ScriptNotifyResult
+  | ScriptAgentNameResult
 
 export interface DictationStartedMessage {
   type: 'dictation-started'
