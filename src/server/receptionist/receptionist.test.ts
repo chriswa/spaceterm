@@ -405,6 +405,10 @@ function harness(opts: {
       if (opts.agentUsage instanceof Error) throw opts.agentUsage
       return opts.agentUsage ?? '{"omittedAccounts":["Claude: Spare"],"providers":[]}'
     },
+    macStats: async () => {
+      wire.push('mini-stats')
+      return 'mac_stats (from mini-stats, 2 seconds ago):\nDisk (Macintosh HD): 372 GB free of 995 GB, 37% remaining, 63% used.'
+    },
     currentTime: async () => {
       wire.push('date')
       if (opts.currentTime instanceof Error) throw opts.currentTime
@@ -2900,6 +2904,22 @@ describe('Receptionist', () => {
     await h.receptionist.hear('thanks', 'spoken')
     await flush()
     expect(h.turns).toHaveLength(4)
+  })
+
+  it('hands the model mini-stats\' readings for mac_stats, as a lookup', async () => {
+    const h = harness({
+      replies: [
+        reply([], [{ tool: 'mac_stats' }]),
+        (turn) => {
+          expect(turn.prompt).toContain('Disk (Macintosh HD): 372 GB free of 995 GB, 37% remaining')
+          return reply([{ from: 'control', text: 'The disk has 372 gigabytes free.' }])
+        },
+      ],
+    })
+    await h.receptionist.hear('how much disk space is left?', 'spoken')
+    await flush()
+    expect(h.wire).toEqual(['mini-stats'])
+    expect(h.turns).toHaveLength(2)
   })
 
   it('hands the model the Mac\'s clock for current_time, as a lookup, and says when it fails', async () => {

@@ -330,6 +330,8 @@ export interface ReceptionistDeps {
   agentUsage(): Promise<string>
   /** The date and time where the Mac is, in words, with its zone. Rejects with why it could not read the clock: see current-time.ts. */
   currentTime(): Promise<string>
+  /** The Mac's vital signs from mini-stats, in lines for the model: see mac-stats.ts. Never rejects. */
+  macStats(): Promise<string>
   /** Run one `earwig` command line, such as "volume 40", and say what happened: see earwig/index.ts. Never rejects. */
   earwig(args: string): Promise<string>
   /**
@@ -2678,6 +2680,10 @@ export class Receptionist {
       }
       if (call.tool === 'current_time') {
         results.push(await this.currentTime())
+        continue
+      }
+      if (call.tool === 'mac_stats') {
+        results.push(await this.deps.macStats())
         continue
       }
       if (call.tool === 'notify_user') {

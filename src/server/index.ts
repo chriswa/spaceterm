@@ -114,6 +114,7 @@ import { SideQuestions, serveSideQuestions } from './side-questions'
 import { Earwig } from './earwig'
 import { aiSpendRunner } from './ai-spend'
 import { currentTime, utcOffsetMinutes } from './receptionist/current-time'
+import { macStats } from './receptionist/mac-stats'
 import { CronJobs } from './receptionist/cron-jobs'
 import { RECEPTIONIST_NAME, type VoiceGender } from './receptionist/name-voice-table'
 import { readWakeLimit } from './receptionist/wake-limit'
@@ -4215,6 +4216,7 @@ async function startServer(): Promise<void> {
     installPhoneApp: installPhoneAppForControl,
     agentUsage: aiSpendRunner(() => loginEnv.current() ?? process.env),
     currentTime: () => currentTime(),
+    macStats: () => macStats(),
     wakeLimit: () => readWakeLimit(),
     earwig: (args) => earwig.run(args),
     deviceVolume: (set) => deviceVolume(volumeTarget(), set),

@@ -18,7 +18,7 @@ export const POLL_MS = 2_000
 /** mini-stats rewrites every 15 s even when idle: a file this old means it is not running. */
 export const STALE_AFTER_MS = 45_000
 
-const EXPORT_PATH = join(homedir(), '.mini-stats', 'menubar.json')
+export const EXPORT_PATH = join(homedir(), '.mini-stats', 'menubar.json')
 
 // ─── mini-stats' export (src: Kit/MenuBarExport.swift) ───
 

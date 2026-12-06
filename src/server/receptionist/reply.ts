@@ -51,6 +51,8 @@ export type ToolCall = (
   | { tool: 'agent_usage' }
   /** The date and time where the Mac is, in its own time zone: see current-time.ts. */
   | { tool: 'current_time' }
+  /** The Mac's CPU, GPU, memory, disk, temperatures, fans and battery, from mini-stats: see mac-stats.ts. */
+  | { tool: 'mac_stats' }
   | { tool: 'force_user_camera'; target: string }
   | { tool: 'restart_server' }
   | { tool: 'refresh_clients' }
@@ -121,7 +123,7 @@ export function letsGo(call: ToolCall): call is { tool: LetGoTool } {
  */
 export function isLookup(call: ToolCall): boolean {
   return call.tool === 'read' || call.tool === 'recall' || call.tool === 'list_agents' || call.tool === 'list_nodes' || call.tool === 'agent_details' || call.tool === 'find_agent' || call.tool === 'nearby' ||
-    call.tool === 'agent_usage' || call.tool === 'current_time' || call.tool === 'backlog_list' || call.tool === 'backlog_next' || call.tool === 'CronList' ||
+    call.tool === 'agent_usage' || call.tool === 'current_time' || call.tool === 'mac_stats' || call.tool === 'backlog_list' || call.tool === 'backlog_next' || call.tool === 'CronList' ||
     // status and help only look; play, pause and the rest change the music.
     (call.tool === 'earwig' && commandKind(call.args) === 'lookup') ||
     // Reading the volume only looks; setting it is an action.
@@ -230,7 +232,7 @@ function parseSayPart(value: unknown): SayPart {
 /** Every tool, so a wrong name is answered with the right ones rather than a guess at its fields. */
 const TOOL_NAMES: Record<ToolCall['tool'], true> = {
   read: true, ask_agent: true, monitor: true, send: true, interrupt: true, answer_permission: true, archive_agent: true, unarchive_agent: true,
-  spawn: true, rename_agent: true, recall: true, list_agents: true, list_nodes: true, agent_details: true, find_agent: true, nearby: true, agent_usage: true, current_time: true, force_user_camera: true,
+  spawn: true, rename_agent: true, recall: true, list_agents: true, list_nodes: true, agent_details: true, find_agent: true, nearby: true, agent_usage: true, current_time: true, mac_stats: true, force_user_camera: true,
   restart_server: true, refresh_clients: true, install_phone_app: true,
   backlog_add: true, backlog_done: true, backlog_later: true, backlog_tell: true, backlog_list: true, backlog_next: true, mark_read: true,
   earwig: true, device_volume: true,
@@ -266,6 +268,7 @@ function parseToolCall(value: unknown): ToolCall {
   if (value.tool === 'nearby') return { tool: 'nearby' }
   if (value.tool === 'agent_usage') return { tool: 'agent_usage' }
   if (value.tool === 'current_time') return { tool: 'current_time' }
+  if (value.tool === 'mac_stats') return { tool: 'mac_stats' }
   if ((LET_GO_TOOLS as readonly string[]).includes(value.tool)) return { tool: value.tool as LetGoTool }
   if (value.tool === 'earwig') {
     if (value.args !== undefined && typeof value.args !== 'string') throw new Error('"earwig" takes its command line as one string in "args", such as "volume 40"; "--help" lists the commands')
