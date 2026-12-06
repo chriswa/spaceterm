@@ -15,11 +15,11 @@ function recording() {
 }
 
 describe('VoiceOperator.speak', () => {
-  it('sends plain text exactly as the single-voice API always has', async () => {
+  it('sends plain text as the single-voice API always has, naming Spaceterm for its cut-ins', async () => {
     const { vo, bodies } = recording()
     await vo.speak('Hello.', 'af_bella')
     await vo.speak('Hello.')
-    expect(bodies).toEqual([{ text: 'Hello.', voice: 'af_bella' }, { text: 'Hello.' }])
+    expect(bodies).toEqual([{ text: 'Hello.', voice: 'af_bella', client: 'spaceterm' }, { text: 'Hello.', client: 'spaceterm' }])
   })
 
   it('sends parts, each unvoiced part taking the request voice', async () => {
@@ -27,9 +27,15 @@ describe('VoiceOperator.speak', () => {
     await vo.speak([{ text: 'One.', voice: 'af_bella' }, { text: 'Two.' }], 'am_adam')
     await vo.speak([{ text: 'Three.' }])
     expect(bodies).toEqual([
-      { parts: [{ text: 'One.', voice: 'af_bella' }, { text: 'Two.', voice: 'am_adam' }] },
-      { parts: [{ text: 'Three.' }] },
+      { parts: [{ text: 'One.', voice: 'af_bella' }, { text: 'Two.', voice: 'am_adam' }], client: 'spaceterm' },
+      { parts: [{ text: 'Three.' }], client: 'spaceterm' },
     ])
+  })
+
+  it('leaves a device\'s speech addressed to its own client and device', async () => {
+    const { vo, bodies } = recording()
+    await vo.speak('Hi.', undefined, undefined, { client: 'spaceterm', device: 'phone-abc' })
+    expect(bodies).toEqual([{ text: 'Hi.', client: 'spaceterm', device: 'phone-abc' }])
   })
 })
 

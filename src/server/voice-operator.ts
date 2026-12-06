@@ -1,6 +1,7 @@
 import * as fs from 'fs'
 import * as path from 'path'
 import { homedir } from 'os'
+import { CLIENT_NAME } from './voice-operator-hands-free'
 
 /**
  * The local Voice Operator speech service, as spaceterm talks to it.
@@ -106,10 +107,11 @@ export function speechPartStarts(parts: readonly SpeechPart[]): number[] {
 /**
  * The `POST /v1/speech` body. A string produces the single-voice body
  * unchanged, so services that predate parts keep working for everything that
- * does not use them.
+ * does not use them. Speech on the Mac names this client, so Voice Operator
+ * sends a cut-in over it to Spaceterm (whose hands-free owns Control's voice).
  */
 export function speechRequestBody(content: SpeechContent, voice?: string, device?: SpeechDevice): Record<string, unknown> {
-  const target = device ? { client: device.client, device: device.device } : {}
+  const target = device ? { client: device.client, device: device.device } : { client: CLIENT_NAME }
   if (typeof content === 'string') return { text: content, ...(voice ? { voice } : {}), ...target }
   return {
     parts: content.map(part => {
