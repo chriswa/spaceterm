@@ -4,13 +4,19 @@ import WebKit
 
 /// Notifications of agents blocked on the user (src/mobile/block-alerts.ts).
 ///
-///   page → app:  `{kind: "ready"}`, `{kind: "show", id, title, body}`, `{kind: "clear", id}`
+///   page → app:  `{kind: "ready"}`, `{kind: "show", id, title, body, mac}`, `{kind: "clear", id}`
 ///   app → page:  `window.spacetermNativeNotifications.tapped(id)`, `.lookingAt(id)`, `.pushToken(token)`
 ///
 /// Most arrive through Apple, sent by the server (src/server/apns.ts), which
 /// needs neither the page nor the app to be running; `show` is for when it
 /// could not send one. Either way a notification carries its agent's node id,
-/// and asking again replaces the last one rather than piling up. One instance
+/// and asking again replaces the last one rather than piling up.
+///
+/// Each also names its Mac (`mac`: the host this phone reaches it at), and
+/// one phone hears from Macs on several tailnets. A tap is handed only to a
+/// page from that Mac: `onTap` asks the web view to go there first, switching
+/// tailnets if it must (`WebViewController.follow`), and the tap waits until
+/// that page is up. One instance
 /// for the app's life: it must be the notification center's delegate before
 /// launch finishes, which is before the web view exists.
 @MainActor
@@ -19,13 +25,32 @@ final class NativeNotifications: NSObject, WKScriptMessageHandler, @preconcurren
 
     weak var webView: WKWebView?
     var events: NativeEvents?
-    /// A tap the page has not taken yet: it launched the app, or the page is reloading.
-    private var pendingTap: String?
+    /// A notification tapped: which agent, and on which Mac.
+    struct Tap {
+        let nodeId: String
+        /// Nil from a Mac that did not say (a server from before `mac`): any page takes it.
+        let mac: String?
+        let at: Date
+    }
+
+    /// A tap the page has not taken yet: it launched the app, the page is
+    /// reloading, or the app is on its way to that Mac's tailnet.
+    private(set) var pendingTap: Tap?
+    /// How long a tap waits for its Mac's page. Joining a tailnet can take a
+    /// while; a tap still waiting after this was for a Mac that never came,
+    /// and is not acted on later out of the blue.
+    private static let tapPatience: TimeInterval = 5 * 60
+    /// Takes the app to the Mac a tap is for. Set by the web view's controller.
+    var onTap: ((String) -> Void)?
     /// Apple's address for this phone, given to each page that loads.
     private var pushToken: String?
 
     private nonisolated static func nodeId(of request: UNNotificationRequest) -> String {
         request.content.userInfo["nodeId"] as? String ?? request.identifier
+    }
+
+    private nonisolated static func mac(of request: UNNotificationRequest) -> String? {
+        (request.content.userInfo["mac"] as? String).flatMap { $0.isEmpty ? nil : $0 }
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -47,7 +72,9 @@ final class NativeNotifications: NSObject, WKScriptMessageHandler, @preconcurren
             content.title = body["title"] as? String ?? "Spaceterm"
             content.body = body["body"] as? String ?? ""
             content.sound = .default
-            content.userInfo = ["nodeId": id, "always": body["always"] as? Bool == true]
+            var info: [String: Any] = ["nodeId": id, "always": body["always"] as? Bool == true]
+            if let mac = body["mac"] as? String { info["mac"] = mac }
+            content.userInfo = info
             center.add(UNNotificationRequest(identifier: id, content: content, trigger: nil)) { error in
                 DispatchQueue.main.async {
                     self.events?.record("native-notification", ["kind": "show", "error": error?.localizedDescription ?? ""])
@@ -106,8 +133,11 @@ final class NativeNotifications: NSObject, WKScriptMessageHandler, @preconcurren
         didReceive response: UNNotificationResponse,
         withCompletionHandler completionHandler: @escaping () -> Void
     ) {
-        pendingTap = Self.nodeId(of: response.notification.request)
-        events?.record("native-notification", ["kind": "tapped"])
+        let request = response.notification.request
+        let tap = Tap(nodeId: Self.nodeId(of: request), mac: Self.mac(of: request), at: Date())
+        pendingTap = tap
+        events?.record("native-notification", ["kind": "tapped", "mac": tap.mac ?? ""])
+        if let mac = tap.mac { onTap?(mac) }
         deliverPendingTap()
         completionHandler()
     }
@@ -120,13 +150,22 @@ final class NativeNotifications: NSObject, WKScriptMessageHandler, @preconcurren
         )
     }
 
+    /// To the page, if it is the tapped notification's Mac's: another Mac's
+    /// page would look for an agent it does not have. Otherwise the tap waits
+    /// for the next page to say it is ready.
     private func deliverPendingTap() {
-        guard let id = pendingTap, let webView else { return }
+        guard let tap = pendingTap, let webView else { return }
+        if Date().timeIntervalSince(tap.at) > Self.tapPatience {
+            pendingTap = nil
+            events?.record("native-notification", ["kind": "tap-expired", "mac": tap.mac ?? ""])
+            return
+        }
+        if let mac = tap.mac, webView.url?.host != mac { return }
         webView.callAsyncJavaScript(
             "const page = window.spacetermNativeNotifications; if (!page) return false; page.tapped(id); return true",
-            arguments: ["id": id], in: nil, in: .page
+            arguments: ["id": tap.nodeId], in: nil, in: .page
         ) { [weak self] result in
-            if case .success(let taken) = result, (taken as? Bool) == true, self?.pendingTap == id { self?.pendingTap = nil }
+            if case .success(let taken) = result, (taken as? Bool) == true, self?.pendingTap?.at == tap.at { self?.pendingTap = nil }
         }
     }
 }

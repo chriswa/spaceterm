@@ -3,7 +3,7 @@ import * as http2 from 'http2'
 import type { AddressInfo } from 'net'
 import { describe, expect, it } from 'vitest'
 import { asNodeId } from '../shared/ids'
-import { ApnsSender, http2Poster, xcconfigValue, type ApnsDeps, type ApnsResponse } from './apns'
+import { ApnsSender, http2Poster, parseDevices, xcconfigValue, type ApnsDeps, type ApnsDevice, type ApnsResponse } from './apns'
 
 const { privateKey, publicKey } = generateKeyPairSync('ec', { namedCurve: 'P-256' })
 const key = privateKey.export({ type: 'pkcs8', format: 'pem' }).toString()
@@ -11,13 +11,13 @@ const TOKEN = 'ab'.repeat(32)
 const nodeId = asNodeId('11111111-1111-1111-1111-111111111111')
 const alert = { nodeId, title: 'Fix the build', body: 'It asks a question' }
 
-function make(overrides: Partial<ApnsDeps> & { respond?: () => ApnsResponse; devices?: Record<string, string> } = {}) {
+function make(overrides: Partial<ApnsDeps> & { respond?: () => ApnsResponse; devices?: Record<string, ApnsDevice> } = {}) {
   const posts: Array<{ path: string; headers: Record<string, string>; body: string }> = []
-  const saved: Array<Record<string, string>> = []
+  const saved: Array<Record<string, ApnsDevice>> = []
   const logs: string[] = []
   const sender = new ApnsSender({
     credentials: () => ({ keyId: 'KEY1', teamId: 'TEAM1', topic: 'com.example.app', key }),
-    loadDevices: () => ({ ...(overrides.devices ?? { phone: TOKEN }) }),
+    loadDevices: () => ({ ...(overrides.devices ?? { phone: { token: TOKEN } }) }),
     saveDevices: (devices) => saved.push({ ...devices }),
     post: async (path, headers, body) => {
       posts.push({ path, headers, body })
@@ -137,7 +137,21 @@ describe('ApnsSender', () => {
     sender.register('a', TOKEN)
     sender.register('a', TOKEN)
     sender.register('b', TOKEN)
-    expect(saved).toEqual([{ a: TOKEN }, { b: TOKEN }])
+    expect(saved).toEqual([{ a: { token: TOKEN } }, { b: { token: TOKEN } }])
+  })
+
+  it('tells each phone which Mac sent it, by the name that phone reaches it by', async () => {
+    const { sender, posts } = make({ devices: { phone: { token: TOKEN, host: 'home-mac.tail1.ts.net' } } })
+    await sender.alert(alert)
+    expect(JSON.parse(posts[0].body)).toMatchObject({ nodeId, mac: 'home-mac.tail1.ts.net' })
+  })
+
+  it('keeps the host a phone registers with, and a change of it', () => {
+    const { sender, saved } = make({ devices: {} })
+    sender.register('a', TOKEN, 'mac.one')
+    sender.register('a', TOKEN, 'mac.one')
+    sender.register('a', TOKEN, 'mac.two')
+    expect(saved).toEqual([{ a: { token: TOKEN, host: 'mac.one' } }, { a: { token: TOKEN, host: 'mac.two' } }])
   })
 
   it('ignores a malformed token', () => {
@@ -172,6 +186,13 @@ describe('http2Poster', () => {
     expect(sessions.size).toBe(1)
     for (const session of sessions) (session as http2.ServerHttp2Session).destroy()
     await new Promise((resolve) => server.close(resolve))
+  })
+})
+
+describe('parseDevices', () => {
+  it('reads a file from before hosts were kept, and skips what it cannot read', () => {
+    expect(parseDevices({ a: TOKEN, b: { token: TOKEN, host: 'mac' }, c: 4, d: { host: 'x' } }))
+      .toEqual({ a: { token: TOKEN }, b: { token: TOKEN, host: 'mac' } })
   })
 })
 

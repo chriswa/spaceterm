@@ -789,8 +789,8 @@ export class ServerClient {
   }
 
   /** Where Apple's push service reaches this phone: see `PushTokenMessage`. */
-  registerPushToken(deviceId: string, token: string): void {
-    this.fireAndForget({ type: 'push-token', deviceId, token })
+  registerPushToken(deviceId: string, token: string, host?: string): void {
+    this.fireAndForget({ type: 'push-token', deviceId, token, ...(host ? { host } : {}) })
   }
 
   /** Not remembered across a reconnect: the caller sends it again on 'connect'. */

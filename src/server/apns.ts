@@ -51,11 +51,22 @@ export interface ApnsAlert {
   always?: boolean
 }
 
+/**
+ * A phone that has asked for pushes. `host` is this Mac's name as that phone
+ * reaches it (its tailnet name), which each notification carries as `mac`:
+ * the app has to be on that Mac's tailnet to open what was tapped, and one
+ * phone hears from Macs on several tailnets.
+ */
+export interface ApnsDevice {
+  token: string
+  host?: string
+}
+
 export interface ApnsDeps {
   /** Null until the key is saved; asked again each time, so saving one needs no restart. */
   credentials(): ApnsCredentials | null
-  loadDevices(): Record<string, string>
-  saveDevices(devices: Record<string, string>): void
+  loadDevices(): Record<string, ApnsDevice>
+  saveDevices(devices: Record<string, ApnsDevice>): void
   post(path: string, headers: Record<string, string>, body: string): Promise<ApnsResponse>
   log(message: string): void
 }
@@ -69,24 +80,25 @@ function capped(text: string, chars: number): string {
 }
 
 export class ApnsSender {
-  /** Device id → token. A token is a phone's, so it is under one device at most. */
-  private readonly devices: Record<string, string>
+  /** By device id. A token is a phone's, so it is under one device at most. */
+  private readonly devices: Record<string, ApnsDevice>
   private jwt: { token: string; keyId: string; mintedAt: number } | undefined
 
   constructor(private readonly deps: ApnsDeps) {
     this.devices = deps.loadDevices()
   }
 
-  register(deviceId: string, token: string): void {
+  register(deviceId: string, token: string, host?: string): void {
     if (!/^[0-9a-f]{32,400}$/i.test(token)) {
       this.deps.log(`[apns] Ignored a malformed token from ${deviceId}`)
       return
     }
-    if (this.devices[deviceId] === token) return
+    const known = this.devices[deviceId]
+    if (known?.token === token && known.host === host) return
     for (const [other, existing] of Object.entries(this.devices)) {
-      if (existing === token) delete this.devices[other]
+      if (existing.token === token) delete this.devices[other]
     }
-    this.devices[deviceId] = token
+    this.devices[deviceId] = { token, ...(host ? { host } : {}) }
     this.deps.saveDevices(this.devices)
     this.deps.log(`[apns] Registered ${deviceId}`)
   }
@@ -97,30 +109,33 @@ export class ApnsSender {
       'apns-priority': '10',
       // A second prompt from the same agent replaces the first.
       'apns-collapse-id': alert.nodeId,
-    }, {
+    }, (device) => ({
       aps: { alert: { title: capped(alert.title, TITLE_CHARS), body: capped(alert.body, BODY_CHARS) }, sound: 'default' },
       nodeId: alert.nodeId,
+      // Which Mac, so a tap can take the app to its tailnet first.
+      ...(device.host ? { mac: device.host } : {}),
       ...(alert.always ? { always: true } : {}),
-    }, now)
+    }), now)
   }
 
   /** A quiet push asking the app to take that agent's notification away. iOS may delay or drop it. */
   clear(nodeId: NodeId, now = Date.now()): Promise<ApnsOutcome> {
     return this.deliver(
       { 'apns-push-type': 'background', 'apns-priority': '5' },
-      { aps: { 'content-available': 1 }, clearNodeId: nodeId },
+      () => ({ aps: { 'content-available': 1 }, clearNodeId: nodeId }),
       now,
     )
   }
 
-  private async deliver(headers: Record<string, string>, payload: object, now: number): Promise<ApnsOutcome> {
+  /** `payload` is per phone: each reaches this Mac by its own name for it. */
+  private async deliver(headers: Record<string, string>, payload: (device: ApnsDevice) => object, now: number): Promise<ApnsOutcome> {
     const outcome = await this.tryDeliver(headers, payload, now)
     const what = headers['apns-push-type'] === 'alert' ? 'notification' : 'quiet push'
     this.deps.log(outcome.sent ? `[apns] Sent a ${what}` : `[apns] No ${what} sent: ${outcome.why}`)
     return outcome
   }
 
-  private async tryDeliver(headers: Record<string, string>, payload: object, now: number): Promise<ApnsOutcome> {
+  private async tryDeliver(headers: Record<string, string>, payload: (device: ApnsDevice) => object, now: number): Promise<ApnsOutcome> {
     const devices = Object.entries(this.devices)
     if (devices.length === 0) return { sent: false, why: 'no phone has registered for pushes' }
     try {
@@ -131,8 +146,7 @@ export class ApnsSender {
         authorization: `bearer ${this.providerToken(credentials, now)}`,
         'apns-topic': credentials.topic,
       }
-      const body = JSON.stringify(payload)
-      const sent = await Promise.all(devices.map(([deviceId, token]) => this.send(deviceId, token, authorized, body)))
+      const sent = await Promise.all(devices.map(([deviceId, device]) => this.send(deviceId, device.token, authorized, JSON.stringify(payload(device)))))
       return sent.some(Boolean) ? { sent: true } : { sent: false, why: 'Apple refused it or could not be reached' }
     } catch (err) {
       return { sent: false, why: err instanceof Error ? err.message : String(err) }
@@ -200,6 +214,21 @@ export function http2Poster(origin: string): ApnsDeps['post'] {
   })
 }
 
+/** The devices file, read leniently: written before hosts were kept, each device was its bare token. */
+export function parseDevices(json: unknown): Record<string, ApnsDevice> {
+  const devices: Record<string, ApnsDevice> = {}
+  if (!json || typeof json !== 'object') return devices
+  for (const [deviceId, entry] of Object.entries(json as Record<string, unknown>)) {
+    if (typeof entry === 'string') {
+      devices[deviceId] = { token: entry }
+    } else if (entry && typeof entry === 'object' && typeof (entry as ApnsDevice).token === 'string') {
+      const { token, host } = entry as ApnsDevice
+      devices[deviceId] = { token, ...(typeof host === 'string' && host ? { host } : {}) }
+    }
+  }
+  return devices
+}
+
 /** `name = value` from an xcconfig, or undefined. */
 export function xcconfigValue(text: string, name: string): string | undefined {
   for (const line of text.split('\n')) {
@@ -226,7 +255,7 @@ export function realApnsDeps(dir: string, repoRoot: string, log: (message: strin
     },
     loadDevices() {
       try {
-        return JSON.parse(fs.readFileSync(devicesFile, 'utf8')) as Record<string, string>
+        return parseDevices(JSON.parse(fs.readFileSync(devicesFile, 'utf8')))
       } catch {
         return {}
       }

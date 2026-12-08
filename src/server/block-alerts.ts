@@ -12,7 +12,7 @@ import type { NodeId } from '../shared/ids'
 import type { BlockAlertClearedMessage, BlockAlertMessage } from '../shared/protocol'
 import type { ClaudeState } from '../shared/state'
 import type { NotificationKind } from '../shared/notifications'
-import { describeBlock, isBlocked, type BlockingPrompt, type BlockedState } from './receptionist/blocked'
+import { isBlocked, notificationBody, type BlockingPrompt, type BlockedState } from './receptionist/blocked'
 
 const KIND: Record<BlockedState, NotificationKind> = {
   waiting_permission: 'permission',
@@ -48,7 +48,6 @@ export class BlockAlerts {
     const repeat = last ? last.state === state && last.prompt === prompt : previous === state && prompt === undefined
     if (repeat) return
     this.alerted.set(nodeId, { state, prompt })
-    const said = describeBlock(state, prompt)
-    this.deps.send({ type: 'block-alert', nodeId, kind: KIND[state], title: this.deps.title(nodeId), body: said[0].toUpperCase() + said.slice(1) })
+    this.deps.send({ type: 'block-alert', nodeId, kind: KIND[state], title: this.deps.title(nodeId), body: notificationBody(state, prompt) })
   }
 }

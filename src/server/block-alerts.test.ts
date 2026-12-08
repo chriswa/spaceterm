@@ -27,8 +27,22 @@ describe('BlockAlerts', () => {
   it('says what the agent wants', () => {
     const { alerts, sent } = make()
     alerts.observe(node, 'working', 'waiting_permission', { tool: 'Bash', input: { command: 'rm -rf build' } })
-    expect((sent[0] as BlockAlertMessage).body).toContain('rm -rf build')
-    expect((sent[0] as BlockAlertMessage).body[0]).toBe('I')
+    expect((sent[0] as BlockAlertMessage).body).toBe('[PERMISSION] Bash: rm -rf build')
+  })
+
+  it('leads with the kind of prompt, then the question itself', () => {
+    const { alerts, sent } = make()
+    const input = { questions: [{ question: 'Ship it now?', options: [{ label: 'Yes' }, { label: 'No' }] }] }
+    alerts.observe(node, 'working', 'waiting_question', { tool: 'AskUserQuestion', input })
+    const body = (sent[0] as BlockAlertMessage).body
+    expect(body.startsWith('[QUESTION] ')).toBe(true)
+    expect(body).toContain('Ship it now?')
+  })
+
+  it('says just the kind of prompt when it does not know what it holds', () => {
+    const { alerts, sent } = make()
+    alerts.observe(node, 'working', 'waiting_question', undefined)
+    expect((sent[0] as BlockAlertMessage).body).toBe('[QUESTION]')
   })
 
   it('does not alert for working or stopped agents', () => {

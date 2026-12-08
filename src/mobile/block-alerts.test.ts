@@ -10,12 +10,12 @@ function setup() {
   const posted: unknown[] = []
   window.webkit = { messageHandlers: { nativeNotifications: { postMessage: (m: unknown) => posted.push(m) } } }
   const listeners = new Map<string, Listener>()
-  const registered: Array<[string, string]> = []
+  const registered: Array<[string, string, string | undefined]> = []
   const connects: Array<() => void> = []
   installBlockAlerts({
     on: ((type: string, listener: Listener) => { listeners.set(type, listener); return () => undefined }) as never,
     onLifecycle: ((_: string, listener: () => void) => { connects.push(listener); return () => undefined }) as never,
-    registerPushToken: (deviceId, token) => registered.push([deviceId, token]),
+    registerPushToken: (deviceId, token, host) => registered.push([deviceId, token, host]),
   }, 'phone-1')
   const emit = (type: string, message: object) => listeners.get(type)!({ type, ...message } as never)
   return { posted, emit, registered, connect: () => connects.forEach(fn => fn()) }
@@ -33,7 +33,7 @@ describe('block alerts', () => {
   it('shows a blocked agent', () => {
     const { posted, emit } = setup()
     emit('block-alert', { nodeId: a, title: 'T', body: 'B' })
-    expect(posted.at(-1)).toEqual({ kind: 'show', id: a, title: 'T', body: 'B' })
+    expect(posted.at(-1)).toEqual({ kind: 'show', id: a, title: 'T', body: 'B', mac: location.hostname })
   })
 
   it('stays quiet about the terminal on screen', () => {
@@ -47,7 +47,7 @@ describe('block alerts', () => {
     const { posted, emit } = setup()
     useSurfacePresenterStore.getState().publishFocusedTerminal(a)
     emit('block-alert', { nodeId: a, title: 'T', body: 'B', always: true })
-    expect(posted.at(-1)).toEqual({ kind: 'show', id: a, title: 'T', body: 'B', always: true })
+    expect(posted.at(-1)).toEqual({ kind: 'show', id: a, title: 'T', body: 'B', mac: location.hostname, always: true })
   })
 
   it('still shows another terminal than the one on screen', () => {
@@ -76,12 +76,12 @@ describe('block alerts', () => {
     expect(window.spacetermNativeNotifications!.lookingAt(asNodeId('b'))).toBe(false)
   })
 
-  it('gives the server the push token, and again on every connect', () => {
+  it('gives the server the push token, with the Mac it reached, and again on every connect', () => {
     const { registered, connect } = setup()
     connect()
     expect(registered).toEqual([])
     window.spacetermNativeNotifications!.pushToken('abc')
     connect()
-    expect(registered).toEqual([['phone-1', 'abc'], ['phone-1', 'abc']])
+    expect(registered).toEqual([['phone-1', 'abc', location.hostname], ['phone-1', 'abc', location.hostname]])
   })
 })

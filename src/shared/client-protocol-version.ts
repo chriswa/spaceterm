@@ -17,7 +17,7 @@
  * Same bump rule as the scripts socket: bump on any change an older peer could
  * notice.
  */
-export const CLIENT_PROTOCOL_VERSION = 39
+export const CLIENT_PROTOCOL_VERSION = 40
 
 /**
  * Oldest client protocol this build still serves.
@@ -169,5 +169,9 @@ export const CLIENT_PROTOCOL_VERSION = 39
  * v38 cannot read or set its device's volume (`device-volume-request`), so
  * Control's device_volume tool tells the user to reload it instead of asking;
  * it loses nothing else.
+ *
+ * v39 gives no host with its push token, so its notifications do not say
+ * which Mac sent them, and tapping one does not move the app to that Mac's
+ * tailnet; it loses nothing else.
  */
 export const MIN_CLIENT_PROTOCOL_VERSION = 2

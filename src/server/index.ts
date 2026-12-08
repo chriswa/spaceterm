@@ -801,10 +801,16 @@ const apns = new ApnsSender(realApnsDeps(SOCKET_DIR, path.resolve(__dirname, '..
 /** This Mac's name on the phone's notifications, which come from several Macs. */
 const macName = realMacName(SOCKET_DIR)
 
-/** What the user calls an agent: a notification's title. */
+/**
+ * What the user calls an agent: a notification's title. Its name first
+ * ("Alice: Fix the build"), which is what a glance at a locked phone needs;
+ * the surface's title after it, which the phone cuts short as it must.
+ */
 function agentTitle(nodeId: NodeId): string {
   const node = stateManager.getNode(nodeId)
-  return node?.type === 'terminal' ? agentSurfaceTitle(node) : UNTITLED_AGENT
+  const title = node?.type === 'terminal' ? agentSurfaceTitle(node) : UNTITLED_AGENT
+  const name = agentNames?.get(nodeId)?.name
+  return name ? `${name}: ${title}` : title
 }
 
 /** Phones connected now: every client but the Mac's own. */
@@ -2320,7 +2326,7 @@ function handleMessage(client: ClientConnection, msg: ClientMessage): void {
     }
 
     case 'push-token': {
-      apns.register(msg.deviceId, msg.token)
+      apns.register(msg.deviceId, msg.token, typeof msg.host === 'string' && msg.host ? msg.host : undefined)
       break
     }
 

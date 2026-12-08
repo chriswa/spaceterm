@@ -43,6 +43,12 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
     /// The candidate that answered first, and so the page this view holds.
     private var activeURL: URL?
     private var race: AddressRace?
+    /// The Mac a tapped notification came from (`follow`): the next load goes
+    /// straight to it rather than to whichever Mac answers first.
+    private var preferredHost: String?
+    /// Whether the first network has been started: until then `follow` only
+    /// chooses, and the start itself loads.
+    private var started = false
 
     override func loadView() {
         let config = WKWebViewConfiguration()
@@ -133,11 +139,52 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
 
     override func viewDidLoad() {
         super.viewDidLoad()
+        // A tap that launched the app chooses the network before anything starts.
+        if let mac = NativeNotifications.shared.pendingTap?.mac { follow(mac: mac) }
+        NativeNotifications.shared.onTap = { [weak self] mac in self?.follow(mac: mac) }
         tailnets.onActiveChange = { [weak self] in self?.restartTailnet() }
         NotificationCenter.default.addObserver(
             self, selector: #selector(willEnterForeground),
             name: UIApplication.willEnterForegroundNotification, object: nil)
+        started = true
         restartTailnet()
+    }
+
+    // MARK: - Notifications
+
+    /// Go to the Mac a tapped notification came from: onto its tailnet if the
+    /// app is on another, then its page if another Mac's is showing. The tap
+    /// itself waits in NativeNotifications for that page. A Mac on no network
+    /// the app knows is left alone: the tap waits, and expires.
+    private func follow(mac host: String) {
+        guard let network = network(serving: host) else {
+            events.record("notification-follow", ["mac": host, "known": false])
+            return
+        }
+        let switching = network.id != tailnets.activeID
+        events.record("notification-follow", ["mac": host, "known": true, "switch": switching])
+        if switching {
+            preferredHost = host
+            tailnets.activate(network.id)  // restarts onto that tailnet, which loads
+        } else if race != nil || webView.url?.host != host {
+            preferredHost = host
+            // Still joining the tailnet: its start loads once it is running.
+            let joining = tailnets.active != nil && proxy == nil
+            if started && !joining { load() }
+        }
+    }
+
+    /// A network the app can be on: a tailnet of its own, or (nil) the phone's.
+    private struct Network {
+        let id: UUID?
+    }
+
+    /// Which network has this Mac: the one in use if it does, else the
+    /// first that lists it.
+    private func network(serving host: String) -> Network? {
+        if candidates.contains(where: { $0.host == host }) { return Network(id: tailnets.activeID) }
+        if builtIn.contains(where: { $0.host == host }) { return Network(id: nil) }
+        return tailnets.profiles.first { $0.macURLs.contains { $0.host == host } }.map { Network(id: $0.id) }
     }
 
     // MARK: - Tailnets
@@ -235,9 +282,17 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
             return
         }
         race?.cancel()
-        race = AddressRace(candidates, proxy: proxy) { [weak self] winner in
+        // A tapped notification's Mac alone; any other would not have its agent.
+        let preferred = preferredHost.flatMap { host in candidates.first { $0.host == host } }
+        preferredHost = nil
+        race = AddressRace(preferred.map { [$0] } ?? candidates, proxy: proxy) { [weak self] winner in
             guard let self else { return }
             self.race = nil
+            if winner == nil, let preferred {
+                // That Mac did not answer: whichever does is better than nothing.
+                self.events.record("notification-mac-unreachable", ["mac": preferred.host ?? ""])
+                return self.load()
+            }
             guard let winner else {
                 self.showProblem(self.unreachableMessage())
                 return

@@ -170,6 +170,12 @@ export interface PushTokenMessage {
   deviceId: string
   /** Hex, as Apple's `/3/device/<token>` wants it. */
   token: string
+  /**
+   * This Mac's name as the phone reached it (its tailnet name), which every
+   * push carries back as `mac` so a tap can take the app to that Mac's tailnet
+   * first. Absent from a page built before it was sent.
+   */
+  host?: string
 }
 
 /**

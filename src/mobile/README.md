@@ -274,8 +274,11 @@ listener had heard.
 ### Told when an agent is blocked
 
 When an agent stops on a prompt only you can answer — permission for a tool, a
-question, or approval of a plan — the phone raises a notification at once, with
-the agent's title and what it wants. Tapping it opens that terminal. Answering
+question, or approval of a plan — the phone raises a notification at once. Its
+title leads with the Mac and the agent's name, then the surface's title, which
+the phone cuts short (`[Work] Alice: Fix the build`); its body leads with the
+kind of prompt, then what it holds (`[QUESTION] Ship it now? …`,
+`[PERMISSION] Bash: npm test — Run the tests`, `[PLAN] …`). Tapping it opens that terminal. Answering
 the prompt, here or on the Mac, takes the notification away, and asking again
 replaces it. There is none for the terminal you are looking at.
 
@@ -303,8 +306,17 @@ is one ("Work"), else the Mac's name from System Settings → Sharing
 that Mac's tailnet to get one — but each Mac needs its own copy of the key, and
 learns where the phone is only when the app has connected to it, so after a
 reinstall that changes the token, a Mac stays silent until the phone has
-visited its tailnet once. Tapping one opens the terminal only if the app is
-connected to the Mac that sent it.
+visited its tailnet once.
+
+Each push also carries the Mac's host as the phone reaches it (`mac`), which
+the page gives the server with the push token. Tapping one takes the app to
+that Mac first (`WebViewController.follow`): onto whichever tailnet lists it —
+the phone's own, or one the app joins — and to its page rather than another
+Mac's on the same tailnet. The tap waits until that Mac's page is up, and is
+dropped after five minutes if it never comes; if the Mac does not answer, the
+app loads whichever does. A push from a Mac whose server predates this, or
+that has not heard from the phone since, carries no host, and opens on
+whatever page is showing, as before.
 
 The key reaches another Mac through this repo, sealed with a password
 (`src/cli/push-key.ts`): `npm run mobile:push-key -- seal` on the Mac that has

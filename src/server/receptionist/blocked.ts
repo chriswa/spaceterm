@@ -68,6 +68,36 @@ export function describeBlock(state: BlockedState, prompt: BlockingPrompt | unde
   }
 }
 
+/**
+ * What a notification of the block says under its title: the kind of prompt
+ * as a tag, then what it holds, the tag first so a glance at a locked phone
+ * tells a question from a permission. Unlike `describeBlock`, written to be
+ * read rather than spoken, and without the words the tag already says.
+ */
+export function notificationBody(state: BlockedState, prompt: BlockingPrompt | undefined): string {
+  switch (state) {
+    case 'waiting_permission':
+      return prompt ? `[PERMISSION] ${prompt.tool}: ${shownCommand(prompt) ?? permissionDetail(prompt)}` : '[PERMISSION]'
+    case 'waiting_question': {
+      const asked = prompt && speakableToolText(prompt.tool, prompt.input)
+      return asked ? `[QUESTION] ${cap(asked, QUESTION_CHARS)}` : '[QUESTION]'
+    }
+    case 'waiting_plan': {
+      const plan = prompt && speakableToolText(prompt.tool, prompt.input)
+      return plan ? `[PLAN] ${cap(plan, PLAN_CHARS)}` : '[PLAN]'
+    }
+  }
+}
+
+/** A shell command as a notification shows it: the command itself first, then what it is for. */
+function shownCommand({ tool, input }: BlockingPrompt): string | undefined {
+  if (tool !== 'Bash' || !input || typeof input !== 'object') return undefined
+  const { command, description } = input as Record<string, unknown>
+  if (typeof command !== 'string' || !command.trim()) return undefined
+  const why = typeof description === 'string' && description.trim() ? ` — ${description.trim()}` : ''
+  return `${cap(command.trim(), PERMISSION_DETAIL_CHARS)}${why}`
+}
+
 /** The part of a tool call that says what it would do: a command, a file, an address. */
 function permissionDetail({ tool, input }: BlockingPrompt): string {
   const fields = input && typeof input === 'object' ? input as Record<string, unknown> : {}
