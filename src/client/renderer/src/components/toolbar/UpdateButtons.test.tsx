@@ -4,7 +4,7 @@ import { installFakeBridge } from '../../testing/fake-bridge'
 import { InstallAppButton, ReloadClientButton } from './buttons'
 import { useRestartRequiredStore } from '../../stores/restartRequiredStore'
 import { useClientStalenessStore, pendingUpdates } from '../../stores/clientStalenessStore'
-import { resetUpdateActions, useUpdateActionsStore } from '../../stores/updateActionsStore'
+import { INSTALL_ELSEWHERE_GRACE_MS, resetUpdateActions, useUpdateActionsStore } from '../../stores/updateActionsStore'
 
 /**
  * The phone's update buttons in the toolbar sheet: always there, and marching
@@ -87,5 +87,24 @@ describe('InstallAppButton', () => {
     expect(btn.disabled).toBe(true)
     await act(async () => answer({ ok: false, message: 'No paired iPhone found.' }))
     expect(btn.disabled).toBe(false)
+  })
+
+  it('says which phone this is, and stops waiting when the app went to another', async () => {
+    vi.useFakeTimers()
+    try {
+      const bridge = installFakeBridge()
+      vi.stubGlobal('spacetermDeviceModel', 'iPhone18,3')
+      bridge.installMobileApp = vi.fn(async () => ({ ok: true, message: 'Spaceterm is running on iPhone 2023.' }))
+      render(<InstallAppButton />)
+      const btn = screen.getByRole('button', { name: 'Install the app' }) as HTMLButtonElement
+      fireEvent.click(btn)
+      expect(bridge.installMobileApp).toHaveBeenCalledWith('iPhone18,3')
+      await act(async () => { await Promise.resolve() })
+      expect(btn.disabled).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(INSTALL_ELSEWHERE_GRACE_MS) })
+      expect(btn.disabled).toBe(false)
+    } finally {
+      vi.useRealTimers()
+    }
   })
 })

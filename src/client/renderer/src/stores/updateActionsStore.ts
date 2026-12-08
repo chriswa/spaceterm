@@ -1,6 +1,19 @@
 import { create } from 'zustand'
 import { showToast } from '../lib/toast'
 
+declare global {
+  /** The iPhone's model identifier (`iPhone18,3`), set by the app (WebViewController.swift). */
+  interface Window { spacetermDeviceModel?: string }
+}
+
+/**
+ * How long a page the install should have replaced waits before saying it
+ * was not. The script launches the new app, which ends this one, before it
+ * answers, so a success that arrives at all went elsewhere; the wait only
+ * covers the old process taking a moment to die.
+ */
+export const INSTALL_ELSEWHERE_GRACE_MS = 5_000
+
 /**
  * The three ways of bringing this client and the Mac up to date — restart the
  * server, install the phone app, reload the page — and which is under way.
@@ -64,8 +77,15 @@ export const useUpdateActionsStore = create<UpdateActionsState>((set, get) => {
       mark('install', true)
       letGoOfControl('install')
       try {
-        const outcome = await window.api.installMobileApp()
-        if (outcome.ok) return
+        const outcome = await window.api.installMobileApp(window.spacetermDeviceModel)
+        if (outcome.ok) {
+          // Still here: the app went to another phone, and nothing would ever end this wait.
+          await new Promise((resolve) => setTimeout(resolve, INSTALL_ELSEWHERE_GRACE_MS))
+          window.api.log(`[update] install: done, but not on this phone: ${outcome.message ?? ''}`)
+          showToast(`The Mac installed the app, but not on this phone: ${outcome.message ?? 'it did not say where'}`)
+          mark('install', false)
+          return
+        }
         showToast(outcome.message ?? 'The install failed.')
         // Away from the Mac's network: iOS takes the link, asks, and installs
         // the download over this app — or the user declines, and this page

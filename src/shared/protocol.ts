@@ -1024,6 +1024,12 @@ export interface SpeakStopMessage {
 export interface MobileAppInstallMessage {
   type: 'mobile-app-install'
   seq: number
+  /**
+   * The asking phone's model identifier (`iPhone18,3`), from the app: what
+   * picks it out from other iPhones paired with the Mac. Absent from an app
+   * built before it was sent.
+   */
+  deviceModel?: string
 }
 
 /**
@@ -1598,7 +1604,8 @@ export interface SpeechLinkMessage {
 
 /**
  * Reply to {@link MobileAppInstallMessage}. A success rarely arrives: the new
- * app replaces the one that asked.
+ * app replaces the one that asked. One that does means the install went to
+ * another phone; `message` then says which.
  */
 export interface MobileAppInstallResultMessage {
   type: 'mobile-app-install-result'

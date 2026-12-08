@@ -23,7 +23,8 @@ import type { DownloadStage } from './install-announcer'
  */
 
 export type InstallOutcome =
-  | { ok: true }
+  /** `message`: the script's last line, which names the phone it went to. */
+  | { ok: true; message: string }
   | { ok: false; message: string }
   /** Not installed yet: opening `installUrl` on the phone installs it. */
   | { ok: false; message: string; installUrl: string }
@@ -44,8 +45,12 @@ const STAGE_OF: Partial<Record<(typeof DOWNLOAD_FILES)[number], DownloadStage>> 
 }
 
 export interface MobileInstallDeps {
-  /** Run the install script with these arguments; resolves with its exit status and combined output. */
-  run(args: string[]): Promise<{ code: number | null; output: string }>
+  /**
+   * Run the install script with these arguments, and the phone to install on
+   * (`SPACETERM_IOS_DEVICE`) when known; resolves with its exit status and
+   * combined output.
+   */
+  run(args: string[], device?: string): Promise<{ code: number | null; output: string }>
   /** Where install.sh --over-the-air leaves the download. */
   downloadDir: string
 }
@@ -64,11 +69,15 @@ export function realMobileInstallDeps(repoRoot: string): MobileInstallDeps {
   const iosDir = path.join(repoRoot, 'src', 'mobile', 'ios')
   return {
     downloadDir: path.join(iosDir, 'build', 'over-the-air'),
-    run: (args) => new Promise((resolve) => {
+    run: (args, device) => new Promise((resolve) => {
       const child = spawn(path.join(iosDir, 'install.sh'), args, {
         cwd: repoRoot,
-        // The script calls node and npx; this server's own node is the one to find.
-        env: { ...process.env, PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}` },
+        env: {
+          ...process.env,
+          // The script calls node and npx; this server's own node is the one to find.
+          PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
+          ...(device ? { SPACETERM_IOS_DEVICE: device } : {}),
+        },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
       let output = ''
@@ -97,9 +106,14 @@ export class MobileAppInstaller {
     private readonly onStage: (stage: DownloadStage) => void = () => {},
   ) {}
 
-  /** Install, or join the install already under way: one build at a time. */
-  install(): Promise<InstallOutcome> {
-    this.running ??= this.runOnce().finally(() => { this.running = null })
+  /**
+   * Install, or join the install already under way: one build at a time.
+   * `model` is the asking phone's (`iPhone18,3`), which picks it out from
+   * other iPhones paired with this Mac; without one, the script installs only
+   * where there is no choice to make.
+   */
+  install(model?: string): Promise<InstallOutcome> {
+    this.running ??= this.runOnce(model).finally(() => { this.running = null })
     return this.running
   }
 
@@ -121,14 +135,15 @@ export class MobileAppInstaller {
     return path.join(this.deps.downloadDir, name)
   }
 
-  private async runOnce(): Promise<InstallOutcome> {
+  private async runOnce(model: string | undefined): Promise<InstallOutcome> {
     const started = Date.now()
-    serverLog('[mobile-install] Building and installing the iPhone app, as the phone asked')
-    const { code, output } = await this.deps.run([])
+    serverLog(`[mobile-install] Building and installing the iPhone app, as the phone asked (${model ?? 'a phone that did not say which it is'})`)
+    const { code, output } = await this.deps.run([], model)
     const seconds = ((Date.now() - started) / 1000).toFixed(0)
     if (code === 0) {
-      serverLog(`[mobile-install] Done in ${seconds}s: ${output.trim().split('\n').at(-1) ?? ''}`)
-      return { ok: true }
+      const said = output.trim().split('\n').at(-1) ?? ''
+      serverLog(`[mobile-install] Done in ${seconds}s: ${said}`)
+      return { ok: true, message: said }
     }
     if (code === PHONE_UNREACHABLE) {
       serverLog(`[mobile-install] ${output.trim()} Building a download for it instead.`)

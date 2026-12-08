@@ -68,6 +68,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 source: "window.spacetermNativeVersion = '\(version)'",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
+        // Which iPhone this is ("iPhone18,3"), so an install from the page goes
+        // to this phone and not another paired with the Mac (mobile-install.ts).
+        config.userContentController.addUserScript(WKUserScript(
+            source: "window.spacetermDeviceModel = '\(Self.deviceModel)'",
+            injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // The screen's corner radius, which a page cannot read: the canvas's
         // corner buttons sit as low and as far out as the curve allows.
         if let radius = Self.displayCornerRadius {
@@ -129,6 +134,13 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         webView.isInspectable = true
         webView.removeFormAccessoryBar()
         view = webView
+    }
+
+    /// The hardware model identifier, as `devicectl` lists it (`productType`).
+    private static var deviceModel: String {
+        var info = utsname()
+        uname(&info)
+        return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
     }
 
     /// UIKit knows it but does not publish it; a personal app may ask anyway.

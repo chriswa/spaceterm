@@ -11,7 +11,10 @@
 # (src/server/mobile-install.ts), and prints that download's manifest URL last. The app is a wrapper around the web app the server
 # serves, so most changes need no rebuild here — only changes to this folder.
 #
-# SPACETERM_IOS_DEVICE=<name or identifier> picks a device when several are paired.
+# SPACETERM_IOS_DEVICE=<name, identifier or model> picks the phone when several
+# are paired, and must when they are: an install guessed onto another phone
+# leaves the one that asked waiting forever for its replacement (December 7).
+# The server sets it to the model the asking phone reports ("iPhone18,3").
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -135,7 +138,8 @@ xcrun devicectl list devices --json-output "$devices_json" >/dev/null
 
 # "<coredevice identifier>\t<name>\t<tunnel state>" of the best paired iPhone.
 # Tab-separated: names have spaces in them ("Chris’s iPhone").
-IFS=$'\t' read -r device_id device_name device_tunnel < <(python3 - "$devices_json" "${SPACETERM_IOS_DEVICE:-}" <<'PY'
+pick_status=0
+picked="$(python3 - "$devices_json" "${SPACETERM_IOS_DEVICE:-}" <<'PY'
 import json, sys
 devices = json.load(open(sys.argv[1]))["result"]["devices"]
 want = sys.argv[2]
@@ -152,15 +156,24 @@ for d in devices:
     if hw.get("deviceType") != "iPhone":
         continue
     name = props.get("name", "")
-    if want and want not in (name, d["identifier"], hw.get("udid")):
+    if want and want not in (name, d["identifier"], hw.get("udid"), hw.get("productType")):
         continue
-    tunnel = conn.get("tunnelState", "")
-    found.append((tunnel == "connected", d["identifier"], name, tunnel))
-found.sort(reverse=True)
+    found.append((d["identifier"], name, conn.get("tunnelState", "")))
+# One phone, or none: never a guess between several. The best-connected one
+# was the guess until December 7, when it went to a spare iPhone on the desk.
+if len(found) > 1:
+    names = ", ".join(f[1] for f in found)
+    print(f"Several iPhones fit ({names}), so the install would be a guess. "
+          "Set SPACETERM_IOS_DEVICE to one's name, or update from the phone itself, "
+          "which says which it is.", file=sys.stderr)
+    sys.exit(3)
 if found:
-    print(found[0][1], found[0][2], found[0][3], sep="\t")
+    print(*found[0], sep="\t")
 PY
-) || true
+)" || pick_status=$?
+# 3: several fit, and the script has said so.
+[ "$pick_status" = 3 ] && exit 1
+IFS=$'\t' read -r device_id device_name device_tunnel <<< "$picked" || true
 
 if [ -z "${device_id:-}" ]; then
   echo "No paired iPhone found. Pair it once: connect it by cable, open Xcode → Window →"

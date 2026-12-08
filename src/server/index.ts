@@ -2437,13 +2437,14 @@ function handleMessage(client: ClientConnection, msg: ClientMessage): void {
     }
 
     case 'mobile-app-install': {
-      void mobileAppInstaller.install().then((outcome) => {
+      const model = typeof msg.deviceModel === 'string' && /^[A-Za-z]+\d+,\d+$/.test(msg.deviceModel) ? msg.deviceModel : undefined
+      void mobileAppInstaller.install(model).then((outcome) => {
         if ('installUrl' in outcome) offerDownload([client])
         send(client.link, {
           type: 'mobile-app-install-result',
           seq: msg.seq,
           ok: outcome.ok,
-          ...(outcome.ok ? {} : { message: outcome.message }),
+          message: outcome.message,
           ...('installUrl' in outcome ? { installUrl: outcome.installUrl } : {}),
         })
       })

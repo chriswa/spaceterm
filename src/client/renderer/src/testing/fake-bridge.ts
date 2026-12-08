@@ -586,7 +586,7 @@ export class FakeBridge implements Api {
 
   log = (message: string): void => this.record('log', message)
   restartSpaceterm = (): Promise<void> => this.reply('restartSpaceterm', undefined)
-  installMobileApp = (): Promise<{ ok: boolean; message?: string }> => this.reply('installMobileApp', { ok: true })
+  installMobileApp = (_deviceModel?: string): Promise<{ ok: boolean; message?: string }> => this.reply('installMobileApp', { ok: true })
   actionButtonShortcut = (): Promise<{ ok: boolean; urlPath?: string; message?: string }> =>
     this.reply('actionButtonShortcut', { ok: true, urlPath: '/action-button/secret/Copy-Last-Dictation.shortcut' })
   writeDebugLog = (content: string): Promise<string> =>

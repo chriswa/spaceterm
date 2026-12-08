@@ -12,12 +12,23 @@ describe('MobileAppInstaller', () => {
     const first = installer.install()
     const second = installer.install()
     finish({ code: 0, output: 'Spaceterm is running on the iPhone.\n' })
-    expect(await first).toEqual({ ok: true })
-    expect(await second).toEqual({ ok: true })
+    expect(await first).toEqual({ ok: true, message: 'Spaceterm is running on the iPhone.' })
+    expect(await second).toEqual({ ok: true, message: 'Spaceterm is running on the iPhone.' })
     expect(runs).toBe(1)
     // Finished: the next request is a new install.
     void installer.install()
     expect(runs).toBe(2)
+  })
+
+  it('installs on the phone that asked, by its model', async () => {
+    const devices: Array<string | undefined> = []
+    const installer = new MobileAppInstaller({
+      downloadDir: '/download',
+      run: async (_args, device) => { devices.push(device); return { code: 0, output: 'Spaceterm is running on Chris’s iPhone.\n' } },
+    })
+    await installer.install('iPhone18,3')
+    await installer.install()
+    expect(devices).toEqual(['iPhone18,3', undefined])
   })
 
   it('a failure carries what the script said last', async () => {
