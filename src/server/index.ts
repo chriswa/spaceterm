@@ -1007,6 +1007,26 @@ function phoneSpeech(client: ClientConnection): SpeechBackend {
   return speechLinks.backend(client.id, client.device?.id ?? client.id, speechVoiceOperator, NO_LISTENER)
 }
 
+/** Whether Voice Operator was last asked to play the sonar, so each change is said once. */
+let voiceOperatorSonar = false
+
+/**
+ * Control's thinking sonar for the user on Voice Operator's phone app. Control held on the Mac
+ * speaks wherever Voice Operator says the user is (`USER_SPEECH_DEVICE`), so its sonar goes the same
+ * way: while Control thinks, or its voice is being made — the wait the phone hears, as Spaceterm's
+ * own phone page does (thinking-cue.ts) — Voice Operator plays it in its phone app if the user is
+ * there, and answers `to: none` otherwise, the Mac's window playing its own.
+ */
+function sonarForVoiceOperatorPhone(): void {
+  const holder = stateManager.getReceptionistHolder()
+  const phase = receptionist?.phase
+  const on = holder?.deviceId === DESKTOP_DEVICE.deviceId && holder.muted !== true
+    && (phase === 'thinking' || phase === 'synthesizing')
+  if (on === voiceOperatorSonar) return
+  voiceOperatorSonar = on
+  void speechVoiceOperator.userPendingTone(on)
+}
+
 /** Who holds Control and who muted it, as every client is told it. */
 function receptionistHolderMessage(): ServerMessage {
   return { type: 'receptionist-holder', holder: stateManager.getReceptionistHolder(), muted: stateManager.getReceptionistMuted() }
@@ -4239,7 +4259,10 @@ async function startServer(): Promise<void> {
     spacetermStatus,
   }, {
     listener: undefined,
-    onPhase: () => broadcastToAll(receptionistStatus()),
+    onPhase: () => {
+      broadcastToAll(receptionistStatus())
+      sonarForVoiceOperatorPhone()
+    },
     onError: (message) => {
       serverLog(`[receptionist] ${message}`)
       broadcastToAll(receptionistStatus(message))

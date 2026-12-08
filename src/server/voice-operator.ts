@@ -212,6 +212,15 @@ export class VoiceOperator {
   }
 
   /**
+   * Control's thinking sonar for the user on Voice Operator's phone app (`POST /v1/user/pending-tone`):
+   * played there if the user is on the phone, answered `to: none` otherwise. A Voice Operator from
+   * before December 7 2026 answers 404, and nothing plays.
+   */
+  userPendingTone(on: boolean): Promise<SpeechResponse> {
+    return this.request('/v1/user/pending-tone', { method: 'POST', body: JSON.stringify({ on, tone: 'sonar' }) })
+  }
+
+  /**
    * Drop a job, wherever it is in its lifecycle, answering with how far the
    * listener got. `heardUntil` (epoch ms): they stopped hearing it then, not
    * now — they began talking over it, and the cut was only decided later. What
