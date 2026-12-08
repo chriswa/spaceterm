@@ -55,8 +55,9 @@ describe('NAME_VOICE_TABLE', () => {
     }
   })
 
-  it('keeps every Voice Operator name, including those moved off af_heart', () => {
-    expect(NAME_VOICE_TABLE).toHaveLength(81)
+  it('keeps every Voice Operator name but the retired Beth, including those moved off af_heart', () => {
+    expect(NAME_VOICE_TABLE).toHaveLength(80)
+    expect(rosterEntry('Beth')).toBeUndefined()
     for (const name of ['Grace', 'Claire', 'Diana']) {
       expect(rosterEntry(name)?.gender).toBe('feminine')
     }

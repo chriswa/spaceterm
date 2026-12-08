@@ -16,6 +16,9 @@
  * - `af_heart` is reserved for the receptionist itself (`RECEPTIONIST_VOICE`),
  *   so its names moved: Grace → af_sarah, Claire → af_sky (the two feminine
  *   voices that had only two names), Diana → af_kore.
+ * - Beth is retired (2026-12-08, the user's call): no new surface is given it.
+ *   A surface already named Beth keeps the name, since saved pairings are
+ *   restored by name and voice, not looked up here.
  * - `af_nicole` stays blocked, as it was in Voice Operator, and is no longer
  *   served by the local speech service anyway.
  *
@@ -58,7 +61,7 @@ export const NAME_VOICE_TABLE: readonly NamedVoice[] = [
   ...voice('bf_alice', 'feminine', ['Fiona', 'Lucy', 'Maya']),
   ...voice('af_aoede', 'feminine', ['Hazel', 'Mia', 'Daphne']),
   ...voice('af_kore', 'feminine', ['Iris', 'Nora', 'Rose', 'Diana']),
-  ...voice('af_jessica', 'feminine', ['Julia', 'Tessa', 'Beth']),
+  ...voice('af_jessica', 'feminine', ['Julia', 'Tessa']),
   ...voice('bf_lily', 'feminine', ['Lily', 'Laura', 'Wendy']),
   ...voice('af_alloy', 'feminine', ['Molly', 'Bella', 'Naomi']),
   ...voice('af_nova', 'feminine', ['Nina', 'Rita', 'Kate']),
