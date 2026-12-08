@@ -28,7 +28,7 @@ describe('VoiceOperatorHandsFree', () => {
     link.setClientsPresent(true)
     link.check()
     expect(vo.connections).toHaveLength(1)
-    expect(vo.connections[0].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control', aliases: ['patrol'] }])
+    expect(vo.connections[0].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control', aliases: ['patrol', 'petrol'] }])
     vo.connections[0].say({ type: 'welcome', protocol: 1 })
     expect(link.ready).toBe(true)
     vo.restart(43)
@@ -86,7 +86,7 @@ describe('VoiceOperatorHandsFree', () => {
     vo.restart(44)
     link.check()
     vo.connections[2].say({ type: 'welcome', protocol: 1 })
-    expect(vo.connections[2].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control', aliases: ['patrol'] }])
+    expect(vo.connections[2].written).toEqual([{ type: 'hello', protocol: 1, client: 'spaceterm', trigger: 'control', aliases: ['patrol', 'petrol'] }])
   })
 
   it('registers only while a client is connected, and turns the Mac on again when one is back', () => {

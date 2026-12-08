@@ -35,9 +35,9 @@ export const TRIGGER_WORD = 'control'
 /**
  * What "control" is heard as often enough to count as it: Voice Operator
  * treats each as the trigger word, and refuses them if another consumer has
- * one. "Patrol" is the phone's dictation mishearing it.
+ * one. "Patrol" and "Petrol" are dictation mishearing it.
  */
-export const TRIGGER_ALIASES = ['patrol']
+export const TRIGGER_ALIASES = ['patrol', 'petrol']
 export const CLIENT_NAME = 'spaceterm'
 export const HANDS_FREE_PROTOCOL = 1
 
