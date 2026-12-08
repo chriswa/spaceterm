@@ -568,7 +568,7 @@ them, so the Ring/Silent switch does not silence them (`playHandsFreeCue`):
 | three soft steps up | hands-free is ready: Voice Operator is listening (its `ready` cue) |
 | two notes up | hands-free has begun taking your words down |
 | two notes down | your words are taken down, and hands-free is always listening: no "Control" needed next |
-| G5 twice, then up to C6 ("da-da-ding") | your words are taken down, and hands-free is in split attention: "Control" is needed next — after every utterance there, and as "stop listening" or a quiet phrase moves you there |
+| G5 twice, then up to C6 ("da-da-ding") | your words are taken down, and hands-free is in split attention: "Control" is needed next — after every utterance there, and as "Operator, hang up" or "Operator, lock" moves you there |
 | a high sparkle, rising to a note left hanging | "dictate …": the words were kept, not sent to Control — on the Mac's clipboard, or on the phone for the Action button |
 | the same sparkle, answering it home | the Action button took the last "dictate …" for the clipboard (played by the app, `dictationCopied`) |
 
@@ -649,25 +649,22 @@ consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
   Two modes:
   - **Always listening**: anything you say goes to Control without
     "Control" — a cough or filler ignored — including cutting Control off
-    mid-reply. Hands-free starts here. **"Control, always listening"** (or
-    "always listen", or **"sidebar"**) comes back to it.
+    mid-reply. **"Operator, call Control"** comes here.
   - **Split attention**: only what starts with "Control" goes to Control,
     and the next thing needs "Control" again; everything else is ignored,
-    silently, so you can talk to people in the room. **"Stop listening"**
-    (with or without "Control") goes here, and Control gets no words; its
-    replies stay as they were.
+    silently, so you can talk to people in the room. Turning hands-free on
+    starts here, and **"Operator, hang up"** (or "disconnect", "end call")
+    comes back.
 
   Nothing moves between them by itself: there is no timeout, no alarm and no
-  deciding beep.
-- **Quiet phrases** — "stop talking", "stop (the) conversation", "end (the)
-  conversation" (or "and conversation", as dictation writes it), "shutdown", "let me turn this off", "let me turn this thing
-  off", with or without "Control" first, in either mode — are for when
-  someone near you needs you: Control's voice is cut off with anything
-  queued, its replies go Off at once, and you are in split attention.
-  Hands-free stays on (only the phone's button turns it off). Typed to
-  Control, or sent from the microphone button, they do the same
-  (`src/shared/control-shutdown.ts`). The next "Control, …" brings Control
-  back to that device, its replies as that device had them — Hear, or Read.
+  deciding beep. Every phrase that moves attention is said to Operator
+  (Voice Operator's DESIGN.md, December 7); bare, they are only words.
+- **"Operator, lock"** — or "end conversation", "stop talking", "stop
+  listening", "shutdown", all after "Operator" — is for when someone near you
+  needs you: Control is told to go quiet (its voice cut off, its replies Off),
+  speech is muted, and nothing is heard until "Operator, unlock". Typed to
+  Control, or sent from the microphone button, the old quiet phrases still
+  quiet it (`src/shared/control-shutdown.ts`).
 - **Speaking to Control hands-free** brings Control to that device, its
   replies as the device has them: on Read it stays Read.
 - **Interrupting Control.** Anyone speaking over Control's voice turns it
