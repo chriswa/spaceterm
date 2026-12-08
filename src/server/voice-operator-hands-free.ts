@@ -262,6 +262,19 @@ export class HandsFreePresence {
     else if (event.type === 'state') this.set(key, event.phase === 'hearing' || event.phase === 'sending')
   }
 
+  /**
+   * Session `key`'s connection is gone: whatever it last said, nobody is
+   * talking on it now. Voice Operator's own end of an utterance ("ended",
+   * then `off`) never reaches a connection already closed, so without this a
+   * phone that went away mid-utterance held Control for good: on 2026-12-07
+   * the phone's microphone was interrupted a second after "Control", the page
+   * reloaded on a new connection, and Control sat thinking, never answering,
+   * until the server restarted.
+   */
+  gone(key: string): void {
+    this.set(key, false)
+  }
+
   private set(key: string, on: boolean): void {
     const before = this.speaking
     if (on) this.talking.add(key)

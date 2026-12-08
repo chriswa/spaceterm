@@ -2626,6 +2626,8 @@ function handleMessage(client: ClientConnection, msg: ClientMessage): void {
           send(client.link, { type: 'hands-free-stream', kind: 'line', line })
         },
         () => {
+          // Before the check below: a stream closed to be replaced, or by the phone, still held Control if it was mid-utterance.
+          handsFreePresence.gone(key)
           if (handsFreeStreams.get(client.id) !== stream) return
           handsFreeStreams.delete(client.id)
           send(client.link, { type: 'hands-free-stream', kind: 'closed' })

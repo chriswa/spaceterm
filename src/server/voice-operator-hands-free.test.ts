@@ -163,6 +163,18 @@ describe('handsFreeAction', () => {
 })
 
 describe('HandsFreePresence', () => {
+  it('lets go of a session whose connection closed mid-utterance', () => {
+    const changes: boolean[] = []
+    const p = new HandsFreePresence((s) => changes.push(s))
+    p.see('stream:old', { type: 'state', phase: 'hearing' })
+    p.see('stream:new', { type: 'state', phase: 'listening' })
+    expect(changes).toEqual([true])
+    p.gone('stream:old')
+    expect(changes).toEqual([true, false])
+    p.gone('stream:never')
+    expect(changes).toEqual([true, false])
+  })
+
   it('holds Control from the first syllable until the words are handed over', () => {
     const changes: boolean[] = []
     const p = new HandsFreePresence((s) => changes.push(s))
