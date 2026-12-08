@@ -16,6 +16,8 @@ export const LET_ME_TURN_THIS_OFF = ['let', 'me', 'turn', 'this', 'off']
 const QUIET_PHRASES: readonly (readonly string[])[] = [
   ['stop', 'talking'], ['stop', 'conversation'], ['stop', 'the', 'conversation'],
   ['end', 'conversation'], ['end', 'the', 'conversation'],
+  // "End conversation" as dictation often writes it (2026-12-07).
+  ['and', 'conversation'], ['and', 'the', 'conversation'],
   // "shutdown", "shut down" and "shut-down" are how dictation writes it.
   ['shutdown'], ['shut', 'down'],
   LET_ME_TURN_THIS_OFF, ['let', 'me', 'turn', 'this', 'thing', 'off'],

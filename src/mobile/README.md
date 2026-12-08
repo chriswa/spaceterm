@@ -648,7 +648,7 @@ consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
   Nothing moves between them by itself: there is no timeout, no alarm and no
   deciding beep.
 - **Quiet phrases** — "stop talking", "stop (the) conversation", "end (the)
-  conversation", "shutdown", "let me turn this off", "let me turn this thing
+  conversation" (or "and conversation", as dictation writes it), "shutdown", "let me turn this off", "let me turn this thing
   off", with or without "Control" first, in either mode — are for when
   someone near you needs you: Control's voice is cut off with anything
   queued, its replies go Off at once, and you are in split attention.
@@ -662,6 +662,15 @@ consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
   down at once; once Voice Operator says it was for Control, it is cut off
   (`cut-in`), counted to when you began talking. If nothing is caught after
   "Control", Control says it had not finished and carries on.
+- **A phone call** takes the microphone. The app's engine (Voice Operator's
+  SDK, `EngineStartGate`) starts nothing while a call is in progress, and
+  starts again when the last call ends; Voice Operator puts back the
+  attention, split or always listening, and Operator's lock that the phone
+  had before. Restarting the engine during a call (an empty route, no input)
+  was what killed the app on December 7.
+- **"Operator, lock"** drops everything until "Operator, unlock" — Voice
+  Operator's stray-voice lock, above split attention (its DESIGN.md).
+  Nothing here needs to know about it.
 - **Voice Operator restarting** leaves hands-free on, getting ready (the
   spark), and it starts again by itself once Voice Operator is back.
 - **So does a Spaceterm restart**: whether hands-free was on is remembered
