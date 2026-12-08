@@ -46,11 +46,11 @@ const STAGE_OF: Partial<Record<(typeof DOWNLOAD_FILES)[number], DownloadStage>> 
 
 export interface MobileInstallDeps {
   /**
-   * Run the install script with these arguments, and the phone to install on
-   * (`SPACETERM_IOS_DEVICE`) when known; resolves with its exit status and
+   * Run the install script with these arguments, and the asking app's id
+   * (`SPACETERM_IOS_INSTALL_ID`) when known; resolves with its exit status and
    * combined output.
    */
-  run(args: string[], device?: string): Promise<{ code: number | null; output: string }>
+  run(args: string[], installId?: string): Promise<{ code: number | null; output: string }>
   /** Where install.sh --over-the-air leaves the download. */
   downloadDir: string
 }
@@ -69,14 +69,14 @@ export function realMobileInstallDeps(repoRoot: string): MobileInstallDeps {
   const iosDir = path.join(repoRoot, 'src', 'mobile', 'ios')
   return {
     downloadDir: path.join(iosDir, 'build', 'over-the-air'),
-    run: (args, device) => new Promise((resolve) => {
+    run: (args, installId) => new Promise((resolve) => {
       const child = spawn(path.join(iosDir, 'install.sh'), args, {
         cwd: repoRoot,
         env: {
           ...process.env,
           // The script calls node and npx; this server's own node is the one to find.
           PATH: `${path.dirname(process.execPath)}:${process.env.PATH ?? '/usr/bin:/bin'}`,
-          ...(device ? { SPACETERM_IOS_DEVICE: device } : {}),
+          ...(installId ? { SPACETERM_IOS_INSTALL_ID: installId } : {}),
         },
         stdio: ['ignore', 'pipe', 'pipe'],
       })
@@ -108,12 +108,12 @@ export class MobileAppInstaller {
 
   /**
    * Install, or join the install already under way: one build at a time.
-   * `model` is the asking phone's (`iPhone18,3`), which picks it out from
-   * other iPhones paired with this Mac; without one, the script installs only
-   * where there is no choice to make.
+   * `installId` is the asking app's own id, which the script finds in that
+   * phone's copy of the app; without one, it installs only where there is no
+   * choice to make.
    */
-  install(model?: string): Promise<InstallOutcome> {
-    this.running ??= this.runOnce(model).finally(() => { this.running = null })
+  install(installId?: string): Promise<InstallOutcome> {
+    this.running ??= this.runOnce(installId).finally(() => { this.running = null })
     return this.running
   }
 
@@ -135,10 +135,10 @@ export class MobileAppInstaller {
     return path.join(this.deps.downloadDir, name)
   }
 
-  private async runOnce(model: string | undefined): Promise<InstallOutcome> {
+  private async runOnce(installId: string | undefined): Promise<InstallOutcome> {
     const started = Date.now()
-    serverLog(`[mobile-install] Building and installing the iPhone app, as the phone asked (${model ?? 'a phone that did not say which it is'})`)
-    const { code, output } = await this.deps.run([], model)
+    serverLog(`[mobile-install] Building and installing the iPhone app, as the phone asked (${installId ? `install ${installId}` : 'an app too old to say which it is'})`)
+    const { code, output } = await this.deps.run([], installId)
     const seconds = ((Date.now() - started) / 1000).toFixed(0)
     if (code === 0) {
       const said = output.trim().split('\n').at(-1) ?? ''

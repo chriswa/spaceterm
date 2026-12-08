@@ -11,10 +11,14 @@
 # (src/server/mobile-install.ts), and prints that download's manifest URL last. The app is a wrapper around the web app the server
 # serves, so most changes need no rebuild here — only changes to this folder.
 #
-# SPACETERM_IOS_DEVICE=<name, identifier or model> picks the phone when several
-# are paired, and must when they are: an install guessed onto another phone
-# leaves the one that asked waiting forever for its replacement (December 7).
-# The server sets it to the model the asking phone reports ("iPhone18,3").
+# With several iPhones paired, the script never guesses: an install guessed
+# onto another phone (a spare on the desk, someone else's) leaves the one that
+# asked waiting forever for its replacement, and puts this Mac's keys on a
+# phone that should not have them (December 7). Either
+#   SPACETERM_IOS_INSTALL_ID=<id>  the asking app's own id, which the server
+#                                  passes on; the script finds the phone whose
+#                                  copy of the app holds it, or
+#   SPACETERM_IOS_DEVICE=<name or identifier>  says which, by hand.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -139,10 +143,10 @@ xcrun devicectl list devices --json-output "$devices_json" >/dev/null
 # "<coredevice identifier>\t<name>\t<tunnel state>" of the best paired iPhone.
 # Tab-separated: names have spaces in them ("Chris’s iPhone").
 pick_status=0
-picked="$(python3 - "$devices_json" "${SPACETERM_IOS_DEVICE:-}" <<'PY'
-import json, sys
+picked="$(python3 - "$devices_json" "${SPACETERM_IOS_DEVICE:-}" "${SPACETERM_IOS_INSTALL_ID:-}" "$bundle_id" <<'PY'
+import json, os, plistlib, subprocess, sys, tempfile
 devices = json.load(open(sys.argv[1]))["result"]["devices"]
-want = sys.argv[2]
+want, install_id, bundle_id = sys.argv[2], sys.argv[3], sys.argv[4]
 found = []
 for d in devices:
     hw, conn, props = d.get("hardwareProperties", {}), d.get("connectionProperties", {}), d.get("deviceProperties", {})
@@ -156,22 +160,51 @@ for d in devices:
     if hw.get("deviceType") != "iPhone":
         continue
     name = props.get("name", "")
-    if want and want not in (name, d["identifier"], hw.get("udid"), hw.get("productType")):
+    if want and want not in (name, d["identifier"], hw.get("udid")):
         continue
     found.append((d["identifier"], name, conn.get("tunnelState", "")))
+
+def install_id_on(identifier):
+    """The id in that phone's copy of the app (WebViewController.installID), or None."""
+    with tempfile.TemporaryDirectory() as tmp:
+        dest = os.path.join(tmp, "prefs.plist")
+        try:
+            subprocess.run(["xcrun", "devicectl", "device", "copy", "from", "--device", identifier,
+                            "--domain-type", "appDataContainer", "--domain-identifier", bundle_id,
+                            "--source", f"Library/Preferences/{bundle_id}.plist", "--destination", dest],
+                           check=True, capture_output=True, timeout=30)
+            with open(dest, "rb") as f:
+                return plistlib.load(f).get("spaceterm.installID")
+        except Exception:
+            return None
+
+if install_id and not want:
+    reachable = [f for f in found if f[2] != "unavailable"]
+    matches = [f for f in reachable if install_id_on(f[0]) == install_id]
+    if matches:
+        found = matches[:1]
+    elif len(reachable) < len(found):
+        # Not among the phones in reach, so one of those out of it: the
+        # download it gets instead (status 2) goes to whoever opens the link,
+        # which is the phone that asked.
+        found = [f for f in found if f[2] == "unavailable"][:1]
+    else:
+        names = ", ".join(f[1] for f in found) or "none"
+        print(f"None of the iPhones paired with this Mac ({names}) has the app that asked, so it was not installed anywhere.", file=sys.stderr)
+        sys.exit(3)
 # One phone, or none: never a guess between several. The best-connected one
-# was the guess until December 7, when it went to a spare iPhone on the desk.
+# was the guess until December 7, when it went to another iPhone on the desk.
 if len(found) > 1:
     names = ", ".join(f[1] for f in found)
-    print(f"Several iPhones fit ({names}), so the install would be a guess. "
-          "Set SPACETERM_IOS_DEVICE to one's name, or update from the phone itself, "
-          "which says which it is.", file=sys.stderr)
+    print(f"Several iPhones are paired with this Mac ({names}), and this app is too old to say which it is, "
+          "so it was not installed anywhere. Install once from the Mac with SPACETERM_IOS_DEVICE=<name> npm run mobile:ios.",
+          file=sys.stderr)
     sys.exit(3)
 if found:
     print(*found[0], sep="\t")
 PY
 )" || pick_status=$?
-# 3: several fit, and the script has said so.
+# 3: no one phone is the one, and the script has said why.
 [ "$pick_status" = 3 ] && exit 1
 IFS=$'\t' read -r device_id device_name device_tunnel <<< "$picked" || true
 

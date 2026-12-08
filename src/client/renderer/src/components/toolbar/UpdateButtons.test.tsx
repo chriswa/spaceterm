@@ -93,12 +93,12 @@ describe('InstallAppButton', () => {
     vi.useFakeTimers()
     try {
       const bridge = installFakeBridge()
-      vi.stubGlobal('spacetermDeviceModel', 'iPhone18,3')
+      vi.stubGlobal('spacetermInstallId', '6F1C2B9E-0D4A-4E57-9B1E-2C3D4E5F6A7B')
       bridge.installMobileApp = vi.fn(async () => ({ ok: true, message: 'Spaceterm is running on iPhone 2023.' }))
       render(<InstallAppButton />)
       const btn = screen.getByRole('button', { name: 'Install the app' }) as HTMLButtonElement
       fireEvent.click(btn)
-      expect(bridge.installMobileApp).toHaveBeenCalledWith('iPhone18,3')
+      expect(bridge.installMobileApp).toHaveBeenCalledWith('6F1C2B9E-0D4A-4E57-9B1E-2C3D4E5F6A7B')
       await act(async () => { await Promise.resolve() })
       expect(btn.disabled).toBe(true)
       await act(async () => { await vi.advanceTimersByTimeAsync(INSTALL_ELSEWHERE_GRACE_MS) })

@@ -1025,11 +1025,11 @@ export interface MobileAppInstallMessage {
   type: 'mobile-app-install'
   seq: number
   /**
-   * The asking phone's model identifier (`iPhone18,3`), from the app: what
-   * picks it out from other iPhones paired with the Mac. Absent from an app
-   * built before it was sent.
+   * The asking app's own id (a UUID it made on first run), which the install
+   * script finds in that phone's copy of the app: what picks it out from
+   * other iPhones paired with the Mac. Absent from an app built before it was sent.
    */
-  deviceModel?: string
+  installId?: string
 }
 
 /**

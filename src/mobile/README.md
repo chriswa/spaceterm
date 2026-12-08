@@ -940,13 +940,16 @@ rebuild of this.
 npm run mobile:ios        # build, sign, install on the paired iPhone, launch
 ```
 
-With more than one iPhone paired with the Mac, the script will not guess:
-`SPACETERM_IOS_DEVICE` (a name, identifier or model) says which. The app's
-own install button sends its model (`iPhone18,3`, `window.spacetermDeviceModel`),
-which the server passes on. On December 7 a guess put the app on a spare
-iPhone on the desk, and the phone that asked waited for its replacement
-forever; a success that reaches the page now means exactly that, and it says
-so and stops waiting.
+With more than one iPhone paired with the Mac, the script will not guess.
+The app makes itself an id the first time it runs (`spaceterm.installID` in
+its UserDefaults, which updates keep), and its install button sends it
+(`window.spacetermInstallId`); the script reads each paired iPhone's copy of
+the app's preferences back (`devicectl device copy from`, about a second a
+phone) and installs on the one that holds it. From a terminal,
+`SPACETERM_IOS_DEVICE=<name>` says which instead. On December 7 a guess put the
+app on another iPhone paired with the Mac, and the phone that asked waited for
+its replacement forever; a success that reaches the page now means exactly
+that, and it says so and stops waiting.
 
 A phone that moves between tailnets — home and work, say — needs every Mac's
 address, and the app tries them all at launch and keeps whichever answers

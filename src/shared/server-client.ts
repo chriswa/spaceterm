@@ -931,9 +931,9 @@ export class ServerClient {
   }
 
   /** Build and install the iPhone app from the Mac. Resolves when it fails, or — rarely seen — succeeds. */
-  async installMobileApp(deviceModel?: string): Promise<{ ok: boolean; message?: string; installUrl?: string }> {
-    this.log(`[mobile-install] asking the Mac to build and install the app (${deviceModel ?? 'model unknown'})`)
-    const resp = await this.request({ type: 'mobile-app-install', ...(deviceModel ? { deviceModel } : {}) })
+  async installMobileApp(installId?: string): Promise<{ ok: boolean; message?: string; installUrl?: string }> {
+    this.log(`[mobile-install] asking the Mac to build and install the app (${installId ? `install ${installId}` : 'install id unknown'})`)
+    const resp = await this.request({ type: 'mobile-app-install', ...(installId ? { installId } : {}) })
     if (resp.type !== 'mobile-app-install-result') return unexpected(resp)
     return { ok: resp.ok, message: resp.message, installUrl: resp.installUrl }
   }

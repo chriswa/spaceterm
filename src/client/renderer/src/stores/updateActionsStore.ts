@@ -2,8 +2,8 @@ import { create } from 'zustand'
 import { showToast } from '../lib/toast'
 
 declare global {
-  /** The iPhone's model identifier (`iPhone18,3`), set by the app (WebViewController.swift). */
-  interface Window { spacetermDeviceModel?: string }
+  /** This install of the iPhone app's own id, set by the app (WebViewController.swift). */
+  interface Window { spacetermInstallId?: string }
 }
 
 /**
@@ -77,7 +77,7 @@ export const useUpdateActionsStore = create<UpdateActionsState>((set, get) => {
       mark('install', true)
       letGoOfControl('install')
       try {
-        const outcome = await window.api.installMobileApp(window.spacetermDeviceModel)
+        const outcome = await window.api.installMobileApp(window.spacetermInstallId)
         if (outcome.ok) {
           // Still here: the app went to another phone, and nothing would ever end this wait.
           await new Promise((resolve) => setTimeout(resolve, INSTALL_ELSEWHERE_GRACE_MS))

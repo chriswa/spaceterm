@@ -226,7 +226,7 @@ export function createApi(client: ServerClient, platform: PlatformApi): Api {
       }
     },
     log: (message) => platform.log(message),
-    installMobileApp: (deviceModel) => client.installMobileApp(deviceModel),
+    installMobileApp: (installId) => client.installMobileApp(installId),
     actionButtonShortcut: () => client.actionButtonShortcut(),
     async restartSpaceterm() {
       platform.log('[restart] Restart Spaceterm requested')

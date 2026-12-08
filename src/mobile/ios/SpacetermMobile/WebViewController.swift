@@ -68,10 +68,11 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
                 source: "window.spacetermNativeVersion = '\(version)'",
                 injectionTime: .atDocumentStart, forMainFrameOnly: true))
         }
-        // Which iPhone this is ("iPhone18,3"), so an install from the page goes
-        // to this phone and not another paired with the Mac (mobile-install.ts).
+        // Which install of the app this is, so an update from the page goes to
+        // this phone and not another paired with the Mac (install.sh reads it
+        // back out of each phone's copy of the app).
         config.userContentController.addUserScript(WKUserScript(
-            source: "window.spacetermDeviceModel = '\(Self.deviceModel)'",
+            source: "window.spacetermInstallId = '\(Self.installID)'",
             injectionTime: .atDocumentStart, forMainFrameOnly: true))
         // The screen's corner radius, which a page cannot read: the canvas's
         // corner buttons sit as low and as far out as the curve allows.
@@ -136,12 +137,18 @@ final class WebViewController: UIViewController, WKUIDelegate, WKNavigationDeleg
         view = webView
     }
 
-    /// The hardware model identifier, as `devicectl` lists it (`productType`).
-    private static var deviceModel: String {
-        var info = utsname()
-        uname(&info)
-        return withUnsafeBytes(of: &info.machine) { String(decoding: $0.prefix { $0 != 0 }, as: UTF8.self) }
-    }
+    /// A random id made the first time this app runs on a phone, kept in
+    /// UserDefaults: updates keep it, and only deleting the app loses it. The
+    /// Mac matches it against the id in each paired iPhone's copy of the app
+    /// (`devicectl device copy from`, install.sh), so two phones of the same
+    /// model are still told apart. The key is install.sh's too.
+    private static let installID: String = {
+        let key = "spaceterm.installID"
+        if let id = UserDefaults.standard.string(forKey: key) { return id }
+        let id = UUID().uuidString
+        UserDefaults.standard.set(id, forKey: key)
+        return id
+    }()
 
     /// UIKit knows it but does not publish it; a personal app may ask anyway.
     /// Nil when the key is missing, and the page falls back to its default.

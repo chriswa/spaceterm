@@ -20,15 +20,15 @@ describe('MobileAppInstaller', () => {
     expect(runs).toBe(2)
   })
 
-  it('installs on the phone that asked, by its model', async () => {
+  it('installs on the phone that asked, by its app’s id', async () => {
     const devices: Array<string | undefined> = []
     const installer = new MobileAppInstaller({
       downloadDir: '/download',
       run: async (_args, device) => { devices.push(device); return { code: 0, output: 'Spaceterm is running on Chris’s iPhone.\n' } },
     })
-    await installer.install('iPhone18,3')
+    await installer.install('6F1C2B9E-0D4A-4E57-9B1E-2C3D4E5F6A7B')
     await installer.install()
-    expect(devices).toEqual(['iPhone18,3', undefined])
+    expect(devices).toEqual(['6F1C2B9E-0D4A-4E57-9B1E-2C3D4E5F6A7B', undefined])
   })
 
   it('a failure carries what the script said last', async () => {

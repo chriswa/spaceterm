@@ -538,11 +538,12 @@ export interface Api {
    * success the new app replaces this one, so mostly only failures come back
    * — and, for a phone away from the Mac's network, `installUrl`: a link that
    * installs the app as a download (src/server/mobile-install.ts).
-   * `deviceModel` is this phone's (`window.spacetermDeviceModel`), which picks
-   * it out from other iPhones paired with the Mac. A success that does come
+   * `installId` is this phone's copy of the app's own id
+   * (`window.spacetermInstallId`), which picks it out from other iPhones
+   * paired with the Mac. A success that does come
    * back means the app went to another phone; `message` says which.
    */
-  installMobileApp(deviceModel?: string): Promise<{ ok: boolean; message?: string; installUrl?: string }>
+  installMobileApp(installId?: string): Promise<{ ok: boolean; message?: string; installUrl?: string }>
   /**
    * The iPhone's Action button shortcut for hands-free's "dictate …", made
    * and signed on the Mac: where this server serves it, or why it could not
