@@ -129,6 +129,13 @@ export function speechRequestBody(content: SpeechContent, voice?: string, device
  */
 export interface SpeechDevice { client: string; device: string }
 
+/** `device` meaning "wherever the user is", on Voice Operator's side (its `UserWhereabouts`). */
+export const USER_SPEECH_DEVICE: SpeechDevice = { client: CLIENT_NAME, device: '@user' }
+
+export function isUnknownDevice(response: SpeechResponse): boolean {
+  return response?.status === 404 && (response.body as { error?: unknown } | undefined)?.error === 'unknown_device'
+}
+
 /** The speech job in a reply, if the reply carries one at all. */
 export function speechStatus(response: SpeechResponse): SpeechStatus | undefined {
   const body = response?.body as SpeechStatus | undefined
@@ -184,10 +191,24 @@ export class VoiceOperator {
    * `device`, it plays there instead of on the Mac: `404 unknown_device` when
    * that device is not connected.
    */
-  speak(content: SpeechContent, voice?: string, init?: RequestInit, device?: SpeechDevice): Promise<SpeechResponse> {
-    return this.request('/v1/speech', {
-      ...init, method: 'POST', body: JSON.stringify(speechRequestBody(content, voice, device)),
+  async speak(content: SpeechContent, voice?: string, init?: RequestInit, device?: SpeechDevice): Promise<SpeechResponse> {
+    const post = (to?: SpeechDevice) => this.request('/v1/speech', {
+      ...init, method: 'POST', body: JSON.stringify(speechRequestBody(content, voice, to)),
     })
+    if (device) return post(device)
+    // Speech for the Mac goes wherever the user is: Voice Operator plays it here, or in its phone
+    // app when the user is on the phone. A Voice Operator from before December 7 2026 knows no
+    // `@user` and answers `unknown_device`: here, as before.
+    const response = await post(USER_SPEECH_DEVICE)
+    return isUnknownDevice(response) ? post(undefined) : response
+  }
+
+  /**
+   * Tell Voice Operator where the user is (`POST /v1/user/here`), for where it plays speech for
+   * them. A Voice Operator from before December 7 2026 answers 404, and nothing changes.
+   */
+  userHere(device: 'mac' | 'phone', why: string): Promise<SpeechResponse> {
+    return this.request('/v1/user/here', { method: 'POST', body: JSON.stringify({ device, why }) })
   }
 
   /**

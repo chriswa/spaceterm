@@ -2681,6 +2681,9 @@ function handleMessage(client: ClientConnection, msg: ClientMessage): void {
       // where, and the phone plays a jingle when nobody holds it, so no reply
       // is coming.
       if (client.device && msg.staysPut !== true) setReceptionistHolder({ deviceId: client.device.id, label: client.device.label })
+      // Writing to Control at the Mac says the user is here: Voice Operator plays speech for them on
+      // the Mac, not in its phone app, until they next talk from the phone.
+      if (client.device?.id === DESKTOP_DEVICE.deviceId) void speechVoiceOperator.userHere('mac', 'wrote to Control at the Mac')
       // Heard before the dictation that carried the words lets go, so that
       // letting go finds them already taken rather than resuming without them.
       void receptionist.hear(text, msg.spoken === true ? 'spoken' : 'typed')
