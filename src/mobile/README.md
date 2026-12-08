@@ -946,7 +946,10 @@ its UserDefaults, which updates keep), and its install button sends it
 (`window.spacetermInstallId`); the script reads each paired iPhone's copy of
 the app's preferences back (`devicectl device copy from`, about a second a
 phone) and installs on the one that holds it. From a terminal,
-`SPACETERM_IOS_DEVICE=<name>` says which instead. On December 7 a guess put the
+`SPACETERM_IOS_DEVICE=<name>` says which instead. And `~/.spaceterm/iphones`,
+if it exists, names the only phones the app may go on (a device name or UDID a
+line): another paired phone, kept paired for other software, is never a
+candidate however it is asked for, and neither is one paired later. On December 7 a guess put the
 app on another iPhone paired with the Mac, and the phone that asked waited for
 its replacement forever; a success that reaches the page now means exactly
 that, and it says so and stops waiting.

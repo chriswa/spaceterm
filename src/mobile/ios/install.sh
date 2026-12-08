@@ -19,6 +19,9 @@
 #                                  passes on; the script finds the phone whose
 #                                  copy of the app holds it, or
 #   SPACETERM_IOS_DEVICE=<name or identifier>  says which, by hand.
+# And ~/.spaceterm/iphones, if it exists, lists the only phones the app may go
+# on (a name or UDID a line): the rest stay paired for other software but are
+# never candidates, a phone paired later included.
 set -euo pipefail
 
 here="$(cd "$(dirname "$0")" && pwd)"
@@ -143,11 +146,17 @@ xcrun devicectl list devices --json-output "$devices_json" >/dev/null
 # "<coredevice identifier>\t<name>\t<tunnel state>" of the best paired iPhone.
 # Tab-separated: names have spaces in them ("Chris’s iPhone").
 pick_status=0
-picked="$(python3 - "$devices_json" "${SPACETERM_IOS_DEVICE:-}" "${SPACETERM_IOS_INSTALL_ID:-}" "$bundle_id" <<'PY'
+allowed_file="${SPACETERM_HOME:-$HOME/.spaceterm}/iphones"
+picked="$(python3 - "$devices_json" "${SPACETERM_IOS_DEVICE:-}" "${SPACETERM_IOS_INSTALL_ID:-}" "$bundle_id" "$allowed_file" <<'PY'
 import json, os, plistlib, subprocess, sys, tempfile
 devices = json.load(open(sys.argv[1]))["result"]["devices"]
-want, install_id, bundle_id = sys.argv[2], sys.argv[3], sys.argv[4]
+want, install_id, bundle_id, allowed_file = sys.argv[2], sys.argv[3], sys.argv[4], sys.argv[5]
+allowed = None
+if os.path.exists(allowed_file):
+    with open(allowed_file) as f:
+        allowed = {line.strip() for line in f if line.strip() and not line.lstrip().startswith("#")}
 found = []
+left_out = []
 for d in devices:
     hw, conn, props = d.get("hardwareProperties", {}), d.get("connectionProperties", {}), d.get("deviceProperties", {})
     # Simulators are iOS and "paired" too; one picked here fails only at
@@ -160,9 +169,16 @@ for d in devices:
     if hw.get("deviceType") != "iPhone":
         continue
     name = props.get("name", "")
+    if allowed is not None and not allowed & {name, d["identifier"], hw.get("udid")}:
+        left_out.append(name)
+        continue
     if want and want not in (name, d["identifier"], hw.get("udid")):
         continue
     found.append((d["identifier"], name, conn.get("tunnelState", "")))
+if not found and left_out:
+    print(f"The only paired iPhones ({', '.join(left_out)}) are not in {allowed_file}, so the app was not installed "
+          "anywhere. Add this phone's name to that file to allow it.", file=sys.stderr)
+    sys.exit(3)
 
 def install_id_on(identifier):
     """The id in that phone's copy of the app (WebViewController.installID), or None."""
