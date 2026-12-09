@@ -399,6 +399,14 @@ export interface ReceptionistOptions {
    * part's characters as stored; undefined once nothing is being spoken.
    */
   onSpeaking?(speaking: { of: number; parts: number[] } | undefined): void
+  /**
+   * Voice Operator refused a reply because its speaker is stopped
+   * (`speech_muted`): Control has gone away as though the listener had, and
+   * whoever points it at its listener (`setListener`) must hold it there until
+   * the speaker is on again. Usually Voice Operator says so first, and this
+   * is the refusal that raced it.
+   */
+  onSpeakerStopped?(): void
 }
 
 /** Model calls in one turn, counting retries and each round of blocking tools. */
@@ -568,6 +576,9 @@ export const WARM_UP_TIMEOUT_MS = 90_000
 /** A cold agent answering its wake-up: `worked` once it started the turn, `answered` once it stopped again. */
 interface Waking { worked: boolean; done(): void; answered: Promise<void> }
 
+/** A reply Voice Operator refused, its speaker stopped: see `speakerStopped`. */
+const SPEAKER_STOPPED_UNHEARD = 'Your previous reply was never spoken: Voice Operator\'s speaker was stopped ("Operator, lock"), so the user heard none of it, ' +
+  'and they are away until it is started again. It is shown to them as text, which they may not have read yet; do not assume they know it.'
 /** Told with the next message after the user mutes Control: see `setReading`. */
 const MUTED_NOTE = 'The user has muted you: from now on your replies are shown to them as text instead of being spoken, ' +
   'and they may not read them at once. Write them as before.'
@@ -703,6 +714,8 @@ export class Receptionist {
   private listenerId: string | undefined
   /** The listener muted Control: its replies are written, not spoken. See `Listener.reading`. */
   private reading = false
+  /** Voice Operator refused the reply being delivered, its speaker stopped: see `speakerStopped`. Consumed by `speak`. */
+  private speakerRefused = false
   /** Muting stopped a reply mid-word: the rest of it went on as text. Consumed by `noteInterruption`. */
   private mutedMidReply = false
   /** What the user has taken in of each reply, against what the model believes: see consumption.ts. */
@@ -863,7 +876,10 @@ export class Receptionist {
         // Nothing else wants a turn: perhaps the backlog's next item does.
         void this.maybePull()
       },
-      onFailure: (failure) => opts.onError(speechFailureMessage(failure, 'the answer')),
+      onFailure: (failure) => {
+        if (failure.kind === 'refused' && failure.error === 'speech_muted') this.speakerStopped(opts.onSpeakerStopped)
+        else opts.onError(speechFailureMessage(failure, 'the answer'))
+      },
       deps: {
         sleep: (ms) => this.deps.sleep(ms),
         voiceOperatorDiscovered: () => this.deps.voiceOperatorDiscovered(),
@@ -1111,6 +1127,37 @@ export class Receptionist {
     }
     this.listening = true
     this.arrive(true)
+  }
+
+  /**
+   * Voice Operator refused the reply just delivered: its speaker is stopped,
+   * so nobody can hear Control, however present the listener. That is the
+   * listener being away, not a fault, so no error is shown: the reply goes
+   * unheard with the model told, Control goes away until it is pointed at its
+   * listener again — once the speaker is back on — and gets its turn then to
+   * tell the user what they missed.
+   */
+  private speakerStopped(onSpeakerStopped: (() => void) | undefined): void {
+    serverLog('[receptionist] Voice Operator refused the reply: its speaker is stopped, so nobody hears Control')
+    // The refused reply is `speak`'s to mark unheard (`refusedUnheard`), not a cut for going away to note.
+    this.speakerRefused = true
+    this.lastSpoken = undefined
+    this.lastSpokenAt = undefined
+    this.setListener(undefined)
+    onSpeakerStopped?.()
+  }
+
+  /**
+   * The reply at `at` was refused, Voice Operator's speaker stopped: none of
+   * it was heard, it waits as text, and the user missed it — the same as a
+   * reply written while they were away, but this one is in the record already.
+   */
+  private refusedUnheard(at: number | undefined, spoken: readonly SpokenPart[], say: readonly SayPart[]): void {
+    if (at !== undefined) this.amendHeard(at, spoken, 0, true)
+    this.notes.push(SPEAKER_STOPPED_UNHEARD)
+    if (this.missed) this.missed.unheard = true
+    this.keepAway()
+    this.traceUnspoken(say, "Voice Operator's speaker was stopped")
   }
 
   /**
@@ -3763,6 +3810,7 @@ export class Receptionist {
     // Dim from the start, in the same tick the reply joins the transcript:
     // otherwise it shows lit until the voice first reports where it is.
     reached(0)
+    this.speakerRefused = false
     const monitoring = await this.channel.deliver(attempt, parts, undefined, (progress) => {
       // The voice failed: whatever it did not say waits for the user to read, and the model is told.
       if (progress.kind === 'ended' && progress.state === 'synthesis_failed') void this.noteInterruption('failed')
@@ -3778,6 +3826,10 @@ export class Receptionist {
     // Never followed, but not talked over either: the voice refused it or is not
     // running, so the words wait as text, and there is nothing to wait for.
     else if (attempt.isCurrent) heardOut(true)
+    if (this.speakerRefused) {
+      this.speakerRefused = false
+      this.refusedUnheard(at, spoken, reply.say)
+    }
     return monitoring
   }
 
@@ -4028,6 +4080,19 @@ export class Receptionist {
     return noted
   }
 
+  /**
+   * The reply at `spokenAt` was heard only `heard` characters in: into the
+   * record and the ledger, and what it told that went unheard left unread.
+   * `waiting`: the rest waits for the user as text, rather than being struck out.
+   */
+  private amendHeard(spokenAt: number, spoken: readonly SpokenPart[], heard: number, waiting: boolean): void {
+    const lengths = heardLengths(spoken, heard)
+    this.deps.record.amendHeard(spokenAt, lengths, waiting)
+    this.ledger.heard(spokenAt, lengths, waiting)
+    if (waiting) this.onUnread(this.ledger.unread())
+    if (!this.ledger.whole(spokenAt)) this.traceDropped(this.reads.cut(spokenAt, read => this.ledger.whole(spokenAt, read.parts)), true)
+  }
+
   private async takeInterruption(cause: Interruption): Promise<boolean> {
     const heard = await this.channel.heardPrefix()
     const spoken = this.lastSpoken
@@ -4037,14 +4102,7 @@ export class Receptionist {
     const muted = this.mutedMidReply
     this.mutedMidReply = false
     if (heard === undefined || !spoken) return false
-    if (spokenAt !== undefined) {
-      const lengths = heardLengths(spoken, heard)
-      const waiting = cause === 'lost' || cause === 'failed' || muted
-      this.deps.record.amendHeard(spokenAt, lengths, waiting)
-      this.ledger.heard(spokenAt, lengths, waiting)
-      if (waiting) this.onUnread(this.ledger.unread())
-      if (!this.ledger.whole(spokenAt)) this.traceDropped(this.reads.cut(spokenAt, read => this.ledger.whole(spokenAt, read.parts)), true)
-    }
+    if (spokenAt !== undefined) this.amendHeard(spokenAt, spoken, heard, cause === 'lost' || cause === 'failed' || muted)
     const kept = redactSpoken(spoken, heard)
     const audible = kept.map(part => part.text).join(' ')
     if (muted) {

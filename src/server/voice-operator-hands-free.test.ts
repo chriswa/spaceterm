@@ -160,6 +160,13 @@ describe('handsFreeAction', () => {
     expect(handsFreeAction({ type: 'transcript', text: 'Control, sidebar.', trigger: 'control', body: 'sidebar.', interrupted: false, command: 'always-listening' }))
       .toEqual({ kind: 'words', text: 'sidebar.', interrupted: false, triggered: true, command: 'always-listening' })
   })
+
+  it("says when Voice Operator's speaker stops and starts again, and ignores a malformed one", () => {
+    expect(handsFreeAction({ type: 'speaker', on: false })).toEqual({ kind: 'speaker', on: false })
+    expect(handsFreeAction({ type: 'speaker', on: true })).toEqual({ kind: 'speaker', on: true })
+    expect(handsFreeAction({ type: 'speaker' })).toBeUndefined()
+    expect(handsFreeAction({ type: 'speaker', on: 'yes' })).toBeUndefined()
+  })
 })
 
 describe('HandsFreePresence', () => {

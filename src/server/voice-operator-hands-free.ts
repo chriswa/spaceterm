@@ -24,7 +24,8 @@ import { cleanHandsFreeText } from '../shared/hands-free-words'
  *
  * Either way the server reads what Voice Operator says before any client
  * does, and acts on it itself, once (`handsFreeAction`): the words go to
- * Control, a quiet phrase quiets it, and a cut-in stops it. Clients only show
+ * Control, a quiet phrase quiets it, a cut-in stops it, and the speaker stopping
+ * leaves Control unheard until it starts again. Clients only show
  * it and play its sounds, so no number of open windows can say anything twice.
  *
  * Only the operator's own Spaceterm registers (`claim`): a test run claiming
@@ -227,8 +228,15 @@ export type HandsFreeAction =
   | { kind: 'words'; text: string; interrupted: boolean; triggered: boolean; command?: HandsFreeCommand }
   /** The user began talking over Control `msAgo` ago, and it was for Control. */
   | { kind: 'cut-in'; msAgo: number }
+  /**
+   * Voice Operator's speaker was stopped ("Operator, lock"), or started again
+   * ("Operator, unlock"). Stopped, it refuses every speech request
+   * (`speech_muted`), so nobody hears Control. Said whenever it changes, and
+   * once right after registration.
+   */
+  | { kind: 'speaker'; on: boolean }
 
-/** What Control is owed for `event`, if anything: its words, or being cut off. */
+/** What Control is owed for `event`, if anything: its words, being cut off, or nobody hearing it. */
 export function handsFreeAction(event: VoiceOperatorEvent): HandsFreeAction | undefined {
   if (event.type === 'transcript') {
     const said = String(event.text ?? '').trim()
@@ -239,6 +247,7 @@ export function handsFreeAction(event: VoiceOperatorEvent): HandsFreeAction | un
     return { kind: 'words', text, interrupted: event.interrupted === true, triggered, ...(command ? { command } : {}) }
   }
   if (event.type === 'cut-in') return { kind: 'cut-in', msAgo: typeof event.msAgo === 'number' ? Math.round(event.msAgo) : 0 }
+  if (event.type === 'speaker' && typeof event.on === 'boolean') return { kind: 'speaker', on: event.on }
   return undefined
 }
 

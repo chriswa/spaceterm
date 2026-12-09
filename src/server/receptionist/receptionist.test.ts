@@ -246,6 +246,10 @@ function harness(opts: {
   const shownImages: Array<{ from: string; images: ControlImage[]; summary?: string }> = []
   /** How far the voice had got, each time it moved on, and undefined each time nothing was spoken. */
   const speaking: Array<{ of: number; parts: number[] } | undefined> = []
+  /** What `onError` showed the user. */
+  const errors: string[] = []
+  /** How often Control told whoever points it at its listener that Voice Operator's speaker is stopped. */
+  let speakerStops = 0
   let backlogJson: string | undefined
   const backlog = new Backlog({ store: { load: () => backlogJson, save: (json) => { backlogJson = json } } })
   // Set aside a minute apart, the last a minute ago.
@@ -440,11 +444,15 @@ function harness(opts: {
       })
     },
     spacetermStatus: opts.status ?? (() => ({ restartPending: false, phoneInstallPending: false, reloadPending: false, device: 'Mac' })),
-  }, { listener: { id: 'here', speech: opts.speech ?? speech }, onPhase: () => {}, onError: () => {}, onSpeaking: (now) => speaking.push(now) })
+  }, {
+    listener: { id: 'here', speech: opts.speech ?? speech }, onPhase: () => {}, onError: (message) => errors.push(message), onSpeaking: (now) => speaking.push(now),
+    onSpeakerStopped: () => { speakerStops++ },
+  })
   return {
-    receptionist, listener: { id: 'here', speech }, backlog, turns, aborted, spoken, focused, sideQuestions, endedQuestions, assigned, wire, notices, record, heardMarks, consumedMarks, notDone, traces, speaking, shownImages, compactions,
+    receptionist, listener: { id: 'here', speech }, backlog, errors, turns, aborted, spoken, focused, sideQuestions, endedQuestions, assigned, wire, notices, record, heardMarks, consumedMarks, notDone, traces, speaking, shownImages, compactions,
     get session() { return session },
     get overlapped() { return overlapped },
+    get speakerStops() { return speakerStops },
     setState(nodeId: NodeId, state: ClaudeState) {
       changeState(world, nodeId, state)
       receptionist.agentStateChanged(nodeId, state)
@@ -1723,6 +1731,72 @@ describe('Receptionist', () => {
     h.receptionist.setListener(undefined)
     await flush()
     expect(h.turns).toHaveLength(1)
+    h.receptionist.setListener(h.listener)
+    await flush()
+    expect(h.turns).toHaveLength(2)
+  })
+
+  it("takes a reply refused with Voice Operator's speaker stopped as unheard, shows no error, and catches the user up when it starts again", async () => {
+    const muted: SpeechBackend = {
+      speak: async () => ({ status: 503, body: { error: 'speech_muted' } }),
+      status: async (id) => ({ status: 404, body: { id } }),
+      drop: async (id) => ({ status: 404, body: { id } }),
+    }
+    const h = harness({
+      speech: muted,
+      replies: [
+        reply([{ from: 'control', text: 'Kevin is done.' }]),
+        (turn) => {
+          expect(turn.prompt).toContain('THE USER IS BACK')
+          expect(turn.prompt).toContain('A reply you wrote just as they left was never spoken.')
+          expect(turn.prompt).toContain("Voice Operator's speaker was stopped")
+          return reply([{ from: 'control', text: 'Kevin is done, as I said.' }])
+        },
+      ],
+    })
+    await h.receptionist.hear('how is Kevin?', 'spoken')
+    await flush()
+    expect(h.errors).toEqual([])
+    expect(h.speakerStops).toBe(1)
+    // In the record, unheard and waiting to be read.
+    expect(h.heardMarks).toEqual([{ replyAt: expect.any(Number), parts: [0], unread: true }])
+    expect(h.traces.some(trace => trace.what === 'unspoken' && trace.text.includes('speaker was stopped'))).toBe(true)
+    // Away: no turn to catch up on until the speaker is back.
+    expect(h.turns).toHaveLength(1)
+    h.receptionist.setListener(h.listener)
+    await flush()
+    expect(h.turns).toHaveLength(2)
+    expect(said(h)).toHaveLength(1)
+    expect(said(h)[0]).toContain('Kevin is done, as I said.')
+  })
+
+  it("takes a reply refused after Voice Operator's speaker stopped mid-request as unheard, too", async () => {
+    let refuse: () => void = () => {}
+    const muted: SpeechBackend = {
+      speak: () => new Promise((resolve) => { refuse = () => resolve({ status: 503, body: { error: 'speech_muted' } }) }),
+      status: async (id) => ({ status: 404, body: { id } }),
+      drop: async (id) => ({ status: 404, body: { id } }),
+    }
+    const h = harness({
+      speech: muted,
+      replies: [
+        reply([{ from: 'control', text: 'Kevin is done.' }]),
+        (turn) => {
+          expect(turn.prompt).toContain('A reply you wrote just as they left was never spoken.')
+          return reply([{ from: 'control', text: 'Kevin is done, as I said.' }])
+        },
+      ],
+    })
+    const heard = h.receptionist.hear('how is Kevin?', 'spoken')
+    await flush()
+    // Voice Operator says its speaker stopped while the reply's request is on its way.
+    h.receptionist.setListener(undefined)
+    await flush()
+    refuse()
+    await heard
+    await flush()
+    expect(h.errors).toEqual([])
+    expect(h.heardMarks).toEqual([{ replyAt: expect.any(Number), parts: [0], unread: true }])
     h.receptionist.setListener(h.listener)
     await flush()
     expect(h.turns).toHaveLength(2)

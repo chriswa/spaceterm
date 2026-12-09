@@ -262,11 +262,12 @@ DESIGN.md, "Speech on a device"). The page is a speaker on Voice Operator's
 client socket, named by this phone's device id (`speech-link.ts`), over a
 connection the server relays unread (`speech-link-*`,
 `src/server/voice-operator-speech.ts`). Each reply is a Voice Operator job
-addressed to the phone holding Control: Voice Operator makes it a sentence
-at a time and sends each one here. The page plays it, through the app or
-itself as above, and says when each sentence starts and finishes. Voice
-Operator keeps the job, including how far the listener got when it was cut
-off. The server only chooses where a reply goes. A reply waits up to three
+naming no device: Voice Operator plays every job wherever it says the user
+is, making it a sentence at a time and, when that is this phone, sending each
+one here. The page plays it, through the app or itself as above, and says
+when each sentence starts and finishes. Voice Operator keeps the job,
+including how far the listener got when it was cut off. The server only
+chooses which device Control speaks for. A reply waits up to three
 seconds for a phone whose speaker connection is still coming up. If the
 connection drops, Voice Operator ends what was playing at the point the
 listener had heard.
@@ -661,8 +662,11 @@ consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
   (Voice Operator's DESIGN.md, December 7); bare, they are only words.
 - **"Operator, lock"** — or "end conversation", "stop talking", "stop
   listening", "shutdown", all after "Operator" — is for when someone near you
-  needs you: Control is told to go quiet (its voice cut off, its replies Off),
-  speech is muted, and nothing is heard until "Operator, unlock". Typed to
+  needs you: Voice Operator's speaker stops (`{"type":"speaker","on":false}`
+  on the hands-free connection) and nothing is heard until "Operator,
+  unlock". Control treats that as the user being away: its voice cut off, its
+  replies unspoken and noted as missed, and when the speaker starts again it
+  gets a turn to tell you what you missed, as when a device comes back. Typed to
   Control, or sent from the microphone button, the old quiet phrases still
   quiet it (`src/shared/control-shutdown.ts`).
 - **Speaking to Control hands-free** brings Control to that device, its
@@ -678,8 +682,8 @@ consumers, registering "control" and its alias "patrol" (`hands-free.ts`):
   had before. Restarting the engine during a call (an empty route, no input)
   was what killed the app on December 7.
 - **"Operator, lock"** drops everything until "Operator, unlock" — Voice
-  Operator's stray-voice lock, above split attention (its DESIGN.md).
-  Nothing here needs to know about it.
+  Operator's stray-voice lock, above split attention (its DESIGN.md). Here
+  it is only the speaker stopping, above.
 - **Voice Operator restarting** leaves hands-free on, getting ready (the
   spark), and it starts again by itself once Voice Operator is back.
 - **So does a Spaceterm restart**: whether hands-free was on is remembered

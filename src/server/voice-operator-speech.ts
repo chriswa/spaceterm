@@ -1,19 +1,21 @@
 import type { ServerMessage } from '../shared/protocol'
-import { CLIENT_NAME, type LineConnection } from './voice-operator-hands-free'
+import type { LineConnection } from './voice-operator-hands-free'
 import type { SpeechBackend, SpeechContent, VoiceOperator } from './voice-operator'
 
 /**
  * Speech on a phone, as Voice Operator now provides it (its DESIGN.md,
  * "Speech on a device"; it replaced `RemoteSpeech` here): the phone's page is
  * a speaker on Voice Operator's client socket, and Control's replies are
- * Voice Operator jobs addressed to it — `/v1/speech` with `client` and
- * `device` — which Control follows exactly as it follows speech on the Mac.
+ * Voice Operator jobs, which Control follows exactly as it follows speech on
+ * the Mac. Voice Operator plays every job wherever it says the user is, so a
+ * job names no device: this only waits for the phone's speaker to be up
+ * before speaking for it.
  *
  * This server carries each phone's speaker connection, passing its lines
  * through unread but for three things: whether Voice Operator has welcomed
  * the speaker (speech may go to it), and each sentence sent and each job
- * ended, for the phone's audio record. Which device speech goes to stays
- * here (index.ts, `updateReceptionistListener`).
+ * ended, for the phone's audio record. Which device Control speaks for is
+ * decided in index.ts (`updateReceptionistListener`).
  */
 
 export interface SpeechLinksDeps {
@@ -81,16 +83,16 @@ export class SpeechLinks {
   }
 
   /**
-   * Control's voice on `device`, the phone `clientId` is, while its speaker is
-   * up — waiting `SPEAKER_WAIT_MS` for one that is on its way — or `fallback`.
+   * Control's voice for the phone `clientId`, while its speaker is up —
+   * waiting `SPEAKER_WAIT_MS` for one that is on its way — or `fallback`.
    * Every job is Voice Operator's, wherever it plays, so status and stops go
    * there.
    */
-  backend(clientId: string, device: string, voiceOperator: VoiceOperator, fallback: SpeechBackend): SpeechBackend {
+  backend(clientId: string, voiceOperator: VoiceOperator, fallback: SpeechBackend): SpeechBackend {
     return {
       speak: async (content, voice) => {
         if (!await this.whenReady(clientId)) return fallback.speak(content, voice)
-        const response = await voiceOperator.speak(content, voice, undefined, { client: CLIENT_NAME, device })
+        const response = await voiceOperator.speak(content, voice)
         const id = (response?.body as { id?: unknown } | undefined)?.id
         this.deps.record?.(clientId, 'speech-job', {
           ...(typeof id === 'string' ? { id: id.slice(0, 11) } : { status: response?.status ?? 'unreachable' }),

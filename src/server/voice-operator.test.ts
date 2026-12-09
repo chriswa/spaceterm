@@ -15,31 +15,14 @@ function recording() {
 }
 
 describe('VoiceOperator.speak', () => {
-  it('sends plain text as the single-voice API always has, naming Spaceterm for its cut-ins', async () => {
+  it('sends plain text as the single-voice API always has, naming Spaceterm for its cut-ins and no device', async () => {
     const { vo, bodies } = recording()
     await vo.speak('Hello.', 'af_bella')
     await vo.speak('Hello.')
     expect(bodies).toEqual([
-      { text: 'Hello.', voice: 'af_bella', client: 'spaceterm', device: '@user' },
-      { text: 'Hello.', client: 'spaceterm', device: '@user' },
+      { text: 'Hello.', voice: 'af_bella', client: 'spaceterm' },
+      { text: 'Hello.', client: 'spaceterm' },
     ])
-  })
-
-  it('speaks to the user wherever Voice Operator says they are, and on the Mac to a Voice Operator that does not know where', async () => {
-    const bodies: unknown[] = []
-    const vo = new VoiceOperator({
-      readDiscovery: () => ({ port: 8123 }),
-      fetch: async (_input, init) => {
-        const body = JSON.parse(String(init?.body)) as { device?: string }
-        bodies.push(body)
-        return body.device === '@user'
-          ? new Response(JSON.stringify({ error: 'unknown_device' }), { status: 404 })
-          : new Response(JSON.stringify({ id: 'job-1', state: 'in_progress' }), { status: 202 })
-      },
-    })
-    const response = await vo.speak('Hello.')
-    expect(response?.status).toBe(202)
-    expect(bodies).toEqual([{ text: 'Hello.', client: 'spaceterm', device: '@user' }, { text: 'Hello.', client: 'spaceterm' }])
   })
 
   it('sends parts, each unvoiced part taking the request voice', async () => {
@@ -47,15 +30,22 @@ describe('VoiceOperator.speak', () => {
     await vo.speak([{ text: 'One.', voice: 'af_bella' }, { text: 'Two.' }], 'am_adam')
     await vo.speak([{ text: 'Three.' }])
     expect(bodies).toEqual([
-      { parts: [{ text: 'One.', voice: 'af_bella' }, { text: 'Two.', voice: 'am_adam' }], client: 'spaceterm', device: '@user' },
-      { parts: [{ text: 'Three.' }], client: 'spaceterm', device: '@user' },
+      { parts: [{ text: 'One.', voice: 'af_bella' }, { text: 'Two.', voice: 'am_adam' }], client: 'spaceterm' },
+      { parts: [{ text: 'Three.' }], client: 'spaceterm' },
     ])
   })
 
-  it('leaves a device\'s speech addressed to its own client and device', async () => {
-    const { vo, bodies } = recording()
-    await vo.speak('Hi.', undefined, undefined, { client: 'spaceterm', device: 'phone-abc' })
-    expect(bodies).toEqual([{ text: 'Hi.', client: 'spaceterm', device: 'phone-abc' }])
+  it('hands back a refusal while the speaker is stopped, once, without asking again', async () => {
+    const bodies: unknown[] = []
+    const vo = new VoiceOperator({
+      readDiscovery: () => ({ port: 8123 }),
+      fetch: async (_input, init) => {
+        bodies.push(JSON.parse(String(init?.body)))
+        return new Response(JSON.stringify({ error: 'speech_muted' }), { status: 503 })
+      },
+    })
+    expect(await vo.speak('Hello.')).toEqual({ status: 503, body: { error: 'speech_muted' } })
+    expect(bodies).toHaveLength(1)
   })
 })
 

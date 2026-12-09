@@ -107,33 +107,20 @@ export function speechPartStarts(parts: readonly SpeechPart[]): number[] {
 /**
  * The `POST /v1/speech` body. A string produces the single-voice body
  * unchanged, so services that predate parts keep working for everything that
- * does not use them. Speech on the Mac names this client, so Voice Operator
- * sends a cut-in over it to Spaceterm (whose hands-free owns Control's voice).
+ * does not use them. It names this client, so Voice Operator sends a cut-in
+ * over it to Spaceterm (whose hands-free owns Control's voice). It names no
+ * device: Voice Operator plays every job wherever it says the user is (its
+ * `UserWhereabouts`), and ignores a device asked for.
  */
-export function speechRequestBody(content: SpeechContent, voice?: string, device?: SpeechDevice): Record<string, unknown> {
-  const target = device ? { client: device.client, device: device.device } : { client: CLIENT_NAME }
-  if (typeof content === 'string') return { text: content, ...(voice ? { voice } : {}), ...target }
+export function speechRequestBody(content: SpeechContent, voice?: string): Record<string, unknown> {
+  if (typeof content === 'string') return { text: content, ...(voice ? { voice } : {}), client: CLIENT_NAME }
   return {
     parts: content.map(part => {
       const partVoice = part.voice ?? voice
       return { text: part.text, ...(partVoice ? { voice: partVoice } : {}) }
     }),
-    ...target,
+    client: CLIENT_NAME,
   }
-}
-
-/**
- * A device that plays Voice Operator's speech itself — a phone's page, a
- * speaker on Voice Operator's client socket (voice-operator-speech.ts) — by
- * the client name and device name it said hello with.
- */
-export interface SpeechDevice { client: string; device: string }
-
-/** `device` meaning "wherever the user is", on Voice Operator's side (its `UserWhereabouts`). */
-export const USER_SPEECH_DEVICE: SpeechDevice = { client: CLIENT_NAME, device: '@user' }
-
-export function isUnknownDevice(response: SpeechResponse): boolean {
-  return response?.status === 404 && (response.body as { error?: unknown } | undefined)?.error === 'unknown_device'
 }
 
 /** The speech job in a reply, if the reply carries one at all. */
@@ -186,21 +173,13 @@ export class VoiceOperator {
   }
 
   /**
-   * Queue speech. A string is one voice, exactly as it always was; parts each
-   * name their own voice, falling back to `voice`. See `SpeechContent`. With
-   * `device`, it plays there instead of on the Mac: `404 unknown_device` when
-   * that device is not connected.
+   * Queue speech, to be played wherever Voice Operator says the user is. A
+   * string is one voice, exactly as it always was; parts each name their own
+   * voice, falling back to `voice`. See `SpeechContent`. `503 speech_muted`
+   * while Voice Operator's speaker is stopped.
    */
-  async speak(content: SpeechContent, voice?: string, init?: RequestInit, device?: SpeechDevice): Promise<SpeechResponse> {
-    const post = (to?: SpeechDevice) => this.request('/v1/speech', {
-      ...init, method: 'POST', body: JSON.stringify(speechRequestBody(content, voice, to)),
-    })
-    if (device) return post(device)
-    // Speech for the Mac goes wherever the user is: Voice Operator plays it here, or in its phone
-    // app when the user is on the phone. A Voice Operator from before December 7 2026 knows no
-    // `@user` and answers `unknown_device`: here, as before.
-    const response = await post(USER_SPEECH_DEVICE)
-    return isUnknownDevice(response) ? post(undefined) : response
+  speak(content: SpeechContent, voice?: string, init?: RequestInit): Promise<SpeechResponse> {
+    return this.request('/v1/speech', { ...init, method: 'POST', body: JSON.stringify(speechRequestBody(content, voice)) })
   }
 
   /**

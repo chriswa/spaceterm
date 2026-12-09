@@ -386,6 +386,16 @@ const controlImages = new ControlImages()
 let receptionistBacklog: Backlog | undefined
 /** Who Control's speech is being heard as, while it speaks: see `ReceptionistStatusMessage.speaker`. */
 let receptionistSpeaker: string | undefined
+/**
+ * Whether Voice Operator's speaker is on. Stopped ("Operator, lock") it refuses
+ * every speech request, so nobody can hear Control: it is away, as when its
+ * device is gone, until "Operator, unlock" starts it again and Control catches
+ * the user up (`updateReceptionistListener`). Voice Operator says which on the
+ * hands-free control connection, whenever it changes and on registration; kept
+ * as last said while that connection is down, since speech goes nowhere then
+ * either. A Voice Operator from before December 8 2026 never says, and is on.
+ */
+let voiceOperatorSpeakerOn = true
 let agentNames: NameRegistry
 /** Side questions to agents, through Spaceterm's Claude Code plugin. See side-questions.ts. */
 const sideQuestions = new SideQuestions()
@@ -478,6 +488,10 @@ function cutInOnReceptionist(cutInMsAgo: number | undefined): void {
 function actOnHandsFree(event: VoiceOperatorEvent, holder: ReceptionistHolder | undefined): void {
   const action = handsFreeAction(event)
   if (!action) return
+  if (action.kind === 'speaker') {
+    setVoiceOperatorSpeaker(action.on, 'Voice Operator said so')
+    return
+  }
   if (action.kind === 'cut-in') {
     serverLog(`[hands-free] ${holder?.label ?? 'a phone'} cut Control off as of ${action.msAgo}ms ago`)
     cutInOnReceptionist(action.msAgo)
@@ -514,6 +528,13 @@ function handsFreeWords(
       receptionist.heardNothing(words.interrupted)
       return
     case 'quiet':
+      // Voice Operator quiets Control as its speaker stops, which has already sent Control away
+      // until it starts again: sent away for good as well, it would miss its turn to catch up then.
+      if (!voiceOperatorSpeakerOn) {
+        serverLog(`[receptionist] "${words.text}" from ${from}: quiet, with Voice Operator's speaker stopped — away until it starts again`)
+        receptionist.heardNothing(words.interrupted)
+        return
+      }
       quietReceptionist(words.text, from, words.interrupted)
       return
     case 'attention':
@@ -967,6 +988,15 @@ function announceDownloadStage(stage: DownloadStage): void {
   void announceInstallStage(stage, phones, { log: serverLog })
 }
 
+/** Voice Operator's speaker started or stopped: see `voiceOperatorSpeakerOn`. */
+function setVoiceOperatorSpeaker(on: boolean, why: string): void {
+  if (on === voiceOperatorSpeakerOn) return
+  voiceOperatorSpeakerOn = on
+  serverLog(`[receptionist] Voice Operator's speaker ${on ? 'started' : 'stopped'} (${why}): Control is ${on ? 'heard again' : 'away'}`)
+  updateReceptionistListener()
+  sonarForVoiceOperatorPhone()
+}
+
 /** The connections from the device holding Control, newest last. */
 function holderClients(): ClientConnection[] {
   const holder = stateManager.getReceptionistHolder()
@@ -981,6 +1011,11 @@ function holderClients(): ClientConnection[] {
  * A muted device is listening even when it is not connected: Control writes to
  * it, and the user reads it when they are back — which is what lets a muted
  * phone sleep.
+ *
+ * With Voice Operator's speaker stopped, an unmuted device is not listening
+ * either: nothing Control says can be heard, so it is away, its replies
+ * unspoken and what the user missed kept for when the speaker is back. A muted
+ * one is unaffected, since its replies are only written.
  */
 function updateReceptionistListener(): void {
   if (!receptionist) return
@@ -991,7 +1026,7 @@ function updateReceptionistListener(): void {
     receptionist.setListener({ id: holder.deviceId, speech: NO_LISTENER, reading })
     return
   }
-  receptionist.setListener(!holder || !client ? undefined
+  receptionist.setListener(!holder || !client || (!reading && !voiceOperatorSpeakerOn) ? undefined
     // The Mac's voice is Voice Operator, which plays it itself, whichever window is open.
     : holder.deviceId === DESKTOP_DEVICE.deviceId ? { id: holder.deviceId, speech: speechVoiceOperator, reading }
     : { id: client.id, speech: phoneSpeech(client), reading })
@@ -1004,7 +1039,7 @@ function speechFor(client: ClientConnection): SpeechBackend {
 
 /** Control's voice on a phone: Voice Operator plays it there while its speaker is up, and otherwise nobody hears it. */
 function phoneSpeech(client: ClientConnection): SpeechBackend {
-  return speechLinks.backend(client.id, client.device?.id ?? client.id, speechVoiceOperator, NO_LISTENER)
+  return speechLinks.backend(client.id, speechVoiceOperator, NO_LISTENER)
 }
 
 /** Whether Voice Operator was last asked to play the sonar, so each change is said once. */
@@ -1012,7 +1047,7 @@ let voiceOperatorSonar = false
 
 /**
  * Control's thinking sonar for the user on Voice Operator's phone app. Control held on the Mac
- * speaks wherever Voice Operator says the user is (`USER_SPEECH_DEVICE`), so its sonar goes the same
+ * speaks wherever Voice Operator says the user is (`VoiceOperator.speak`), so its sonar goes the same
  * way: while Control thinks, or its voice is being made — the wait the phone hears, as Spaceterm's
  * own phone page does (thinking-cue.ts) — Voice Operator plays it in its phone app if the user is
  * there, and answers `to: none` otherwise, the Mac's window playing its own.
@@ -1020,7 +1055,7 @@ let voiceOperatorSonar = false
 function sonarForVoiceOperatorPhone(): void {
   const holder = stateManager.getReceptionistHolder()
   const phase = receptionist?.phase
-  const on = holder?.deviceId === DESKTOP_DEVICE.deviceId && holder.muted !== true
+  const on = holder?.deviceId === DESKTOP_DEVICE.deviceId && holder.muted !== true && voiceOperatorSpeakerOn
     && (phase === 'thinking' || phase === 'synthesizing')
   if (on === voiceOperatorSonar) return
   voiceOperatorSonar = on
@@ -4278,6 +4313,8 @@ async function startServer(): Promise<void> {
         if ((client.protocolVersion ?? 0) >= SPEAKING_PROTOCOL_VERSION) send(client.link, { type: 'receptionist-speaking', speaking: speaking ?? null })
       }
     },
+    // A refusal that raced Voice Operator saying its speaker stopped: away until it says it started.
+    onSpeakerStopped: () => setVoiceOperatorSpeaker(false, 'it refused a reply as muted'),
   })
   updateReceptionistListener()
 

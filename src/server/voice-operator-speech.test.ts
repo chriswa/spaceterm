@@ -35,7 +35,7 @@ function harness(opts: { voiceOperatorUp?: boolean } = {}) {
     status: vi.fn(async () => ({ status: 404, body: {} })),
     drop: vi.fn(async () => ({ status: 404, body: {} })),
   }
-  const backend = links.backend('phone-client', 'phone-abc', voiceOperator as unknown as VoiceOperator, fallback)
+  const backend = links.backend('phone-client', voiceOperator as unknown as VoiceOperator, fallback)
   return {
     links, backend, voiceOperator, fallback, sent, written, records,
     voiceOperatorSays: (message: Record<string, unknown>) => fromVoiceOperator(JSON.stringify(message)),
@@ -67,13 +67,13 @@ describe('SpeechLinks', () => {
     expect(h.links.ready('phone-client')).toBe(false)
   })
 
-  it('speaks on the phone once Voice Operator has welcomed its speaker, addressed to the device', async () => {
+  it('speaks for the phone once Voice Operator has welcomed its speaker, naming no device', async () => {
     const h = harness()
     h.links.open('phone-client')
     h.voiceOperatorSays({ type: 'welcome' })
     const response = await h.backend.speak('Hello there.', 'af_heart')
     expect(response?.status).toBe(202)
-    expect(h.voiceOperator.speak).toHaveBeenCalledWith('Hello there.', 'af_heart', undefined, { client: 'spaceterm', device: 'phone-abc' })
+    expect(h.voiceOperator.speak).toHaveBeenCalledWith('Hello there.', 'af_heart')
     expect(h.records[0]).toEqual(['speech-job', { id: 'ds_12345678', chars: 12 }])
   })
 
