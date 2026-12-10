@@ -17,7 +17,7 @@ import { FpsCounter } from './FpsCounter'
 import { useStalenessWatch } from './update-check'
 import { EXTERNAL_UNFOCUS_ZOOM_OUT } from '@/lib/constants'
 import { MicButton } from './MicButton'
-import { useDictationSession } from './dictation-session'
+import { useDictationAvailable, useDictationSession } from './dictation-session'
 import { ControlButton } from './ControlButton'
 import { HandsFreeButton } from './HandsFreeButton'
 import { BottomBar } from './BottomBar'
@@ -184,7 +184,7 @@ export function MobileApp({ Canvas = App, canvasMounted = ALWAYS }: { Canvas?: C
             // The composer opens into dictation if the last prompt shipped with
             // the microphone on (compose-mic-memory.ts) — unless one is already
             // going, started in another composer: this one takes it over.
-            if (useDictationSession.getState().mic.kind === 'idle' && composeMicOn()) {
+            if (useDictationSession.getState().mic.kind === 'idle' && composeMicOn() && useDictationAvailable.getState().available) {
               void useDictationSession.getState().start(Dictation.begin(window.api.dictation))
             }
             window.api.log('[mobile-view] composer opened')

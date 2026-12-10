@@ -111,6 +111,7 @@ export function createApi(client: ServerClient, platform: PlatformApi): Api {
   const onReceptionistStatus = latest('receptionist-status')
   const onReceptionistHolder = latest('receptionist-holder')
   const onReceptionistUnread = latest('receptionist-unread')
+  const onVoiceOperatorStatus = latest('voice-operator-status')
   const onReceptionistBacklog = latest('receptionist-backlog')
   const onAgentNames = latest('agent-names')
 
@@ -248,7 +249,8 @@ export function createApi(client: ServerClient, platform: PlatformApi): Api {
       finish: (id) => client.dictationFinish(id),
       cancel: (id) => client.dictationCancel(id),
       isConnected: () => client.isConnected(),
-      onConnect: (listener) => client.onLifecycle('connect', listener)
+      onConnect: (listener) => client.onLifecycle('connect', listener),
+      onAvailable: (cb) => onVoiceOperatorStatus((m) => cb(m.running))
     },
     handsFree: {
       setMac: (on) => client.handsFreeMac(on),

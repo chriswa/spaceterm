@@ -125,6 +125,7 @@ import { AutoStamper } from './auto-stamp'
 import { askClaudePrint, setClaudePrintEnv } from './claude-print'
 import { DirectSpeech } from './direct-speech'
 import { VoiceOperator, DISCOVERY_PATH as VOICE_OPERATOR_DISCOVERY_PATH, type SpeechBackend } from './voice-operator'
+import { REAL_IS_ALIVE, VoiceOperatorPresence } from './voice-operator-presence'
 import { VoiceOperatorSubscription } from './voice-operator-subscription'
 import { parseCodexEffort, parseStatusLineEffort } from '../shared/agent-effort'
 import { LocationBroker } from './location-broker'
@@ -632,6 +633,19 @@ const voiceOperatorSubscription = new VoiceOperatorSubscription(
     },
     subscribe: (name, registration) => speechVoiceOperator.subscribe(name, registration),
     log: (message) => serverLog(message),
+  },
+)
+/** Whether Voice Operator is running, for the dictate buttons. See voice-operator-presence.ts. */
+const voiceOperatorPresence = new VoiceOperatorPresence(
+  {
+    readDiscovery: () => {
+      try { return JSON.parse(fs.readFileSync(VOICE_OPERATOR_DISCOVERY_PATH, 'utf8')) as { pid?: unknown } } catch { return undefined }
+    },
+    isAlive: REAL_IS_ALIVE,
+  },
+  (running) => {
+    serverLog(`[voice-operator] ${running ? 'running' : 'not running'}: dictation ${running ? 'available' : 'unavailable'}`)
+    broadcastToAll({ type: 'voice-operator-status', running })
   },
 )
 const findClient = (id: string) => [...clients].find((c) => c.id === id)
@@ -1686,6 +1700,7 @@ function acceptClient(link: ClientLink): { feed(data: string | Buffer): void; cl
   send(link, receptionistStatus())
   send(link, receptionistHolderMessage())
   send(link, { type: 'receptionist-unread', ...receptionist?.unread() ?? { count: 0 } })
+  send(link, { type: 'voice-operator-status', running: voiceOperatorPresence.running })
   send(link, { type: 'receptionist-backlog', ...receptionistBacklog?.state ?? { count: 0, held: false, items: [] } })
   send(link, { type: 'agent-names', names: agentNameMap() })
 
@@ -4611,6 +4626,8 @@ async function startServer(): Promise<void> {
 
   hooksServer.listen(HOOKS_SOCKET_PATH, () => {
     console.log(`Hooks server listening on ${HOOKS_SOCKET_PATH}`)
+    // Only read, never claimed: every home may watch it.
+    setInterval(() => voiceOperatorPresence.check(), 2_000).unref()
     if (isOperatorHome()) {
       void voiceOperatorSubscription.check()
       setInterval(() => { void voiceOperatorSubscription.check() }, 5_000).unref()

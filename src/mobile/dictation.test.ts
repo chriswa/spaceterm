@@ -55,6 +55,7 @@ function fakeApi(): DictationApi & { sent: number } {
     resume: () => Promise.resolve(0),
     isConnected: () => true,
     onConnect: () => () => undefined,
+    onAvailable: () => () => undefined,
   }
   return api
 }
@@ -158,6 +159,7 @@ function droppingServer() {
       listeners.add(listener)
       return () => { listeners.delete(listener) }
     },
+    onAvailable: () => () => undefined,
   }
   return { server, api }
 }

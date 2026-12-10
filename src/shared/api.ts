@@ -304,6 +304,11 @@ export interface DictationApi {
   isConnected(): boolean
   /** Fires on every reconnect. Returns the unsubscribe. */
   onConnect(listener: () => void): () => void
+  /**
+   * Whether dictation can work now — Voice Operator running on the Mac — at
+   * once and on every change. Returns the unsubscribe.
+   */
+  onAvailable(cb: (available: boolean) => void): () => void
 }
 
 /**

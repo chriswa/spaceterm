@@ -41,6 +41,9 @@ const SEND_INTERVAL_MS = 200
 const MAX_SEND_SAMPLES = TARGET_SAMPLE_RATE * 5
 
 /** Why a finish gave up waiting for the connection. */
+/** The server would not start the dictation: no use trying the microphone again. */
+export class DictationRefusedError extends Error {}
+
 export const CONNECTION_GONE = `Lost the connection to the Mac, and it did not come back within ${DICTATION_RESUME_GRACE_MS / 1000} s, so this dictation could not be sent.`
 
 const log = (message: string) => window.api?.log(`[dictation] ${message}`)
@@ -77,7 +80,15 @@ const REPLACEMENT_AUDIO_TIMEOUT_MS = 3000
  */
 export async function whenHearing(pending: Promise<Dictation>): Promise<Dictation> {
   const dictation = await pending
-  if (await heardWithin(dictation, NO_AUDIO_TIMEOUT_MS)) return dictation
+  // The Mac said no (Voice Operator not running, …): said now, before a start cue invites
+  // talking. December 2026: two minutes were dictated into a start refused at once, and the
+  // refusal only shown at the end.
+  const heard = await Promise.race([heardWithin(dictation, NO_AUDIO_TIMEOUT_MS), dictation.refused.then((err) => err)])
+  if (heard instanceof Error) {
+    dictation.cancel()
+    throw heard
+  }
+  if (heard) return dictation
   log(`no sound within ${NO_AUDIO_TIMEOUT_MS}ms: ${dictation.describe()}`)
   recordMobileEvent('dictation-no-audio', { withinMs: NO_AUDIO_TIMEOUT_MS, capture: dictation.describe() })
   if (await dictation.replaceSilentCapture() && await heardWithin(dictation, REPLACEMENT_AUDIO_TIMEOUT_MS)) return dictation
@@ -201,6 +212,12 @@ export class Dictation {
     private readonly microphones: Microphones,
   ) {
     this.audioArrived = new Promise((resolve) => { this.arrived = resolve })
+    this.refused = new Promise((resolve) => {
+      started.catch((err: unknown) => {
+        if (err instanceof ConnectionLostError) return
+        resolve(new DictationRefusedError(err instanceof Error ? err.message : String(err)))
+      })
+    })
     Dictation.live++
     const backlog = options.backlog?.()
     if (backlog && backlog.length > 0) {
@@ -228,6 +245,12 @@ export class Dictation {
   }
 
   private readonly started: Promise<string>
+
+  /**
+   * Settles only if the server refused to start the dictation — not for a
+   * lost connection, which the dictation rides out — with the reason.
+   */
+  readonly refused: Promise<DictationRefusedError>
 
   private listenTo(capture: Capture): void {
     const resampler = new Downsampler(capture.sampleRate)

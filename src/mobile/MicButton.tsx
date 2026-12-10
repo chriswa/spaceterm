@@ -2,8 +2,8 @@ import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useReceptionistStore } from '@/stores/receptionistStore'
 import { useControlTranscriptStore } from '@/stores/controlTranscriptStore'
-import { Dictation, useMicActivity, whenHearing } from './dictation'
-import { useDictationSession } from './dictation-session'
+import { Dictation, DictationRefusedError, useMicActivity, whenHearing } from './dictation'
+import { mayDictate, useDictationAvailable, useDictationSession, watchDictationAvailability } from './dictation-session'
 import { playCue, playHeardUnattachedCue, primeCues } from './cues'
 import { nativeHaptic } from './native-microphone'
 import { recordMobileEvent } from './mobile-events'
@@ -50,6 +50,8 @@ export function MicButton({ onReopenComposer }: { onReopenComposer?: () => void 
   const capturing = useMicActivity((s) => s.capturing > 0)
   const transcribing = useMicActivity((s) => s.transcribing > 0)
   const composer = useDictationSession((s) => s.mic.kind)
+  useEffect(() => watchDictationAvailability(), [])
+  const dictationAvailable = useDictationAvailable((s) => s.available)
   const output = useAudioOutput()
   const look = micLook({ error: error !== null, own: mic.kind, composer, capturing, transcribing, hold, handsFree })
 
@@ -91,6 +93,7 @@ export function MicButton({ onReopenComposer }: { onReopenComposer?: () => void 
   const listen = async () => {
     primeCues()
     setError(null)
+    if (!mayDictate(setError)) return
     // A press over an answer is an interruption: stop it, then listen.
     if (answering) {
       // Stopped, not let go of: the user is about to talk to it.
@@ -111,6 +114,12 @@ export function MicButton({ onReopenComposer }: { onReopenComposer?: () => void 
         setMic({ kind: 'listening', dictation })
         // Felt the moment sound is really arriving: talk now.
         nativeHaptic('tap')
+        // Refused after sound came (a slow answer): stopped now, not after the user has said it all.
+        void dictation.refused.then((err) => {
+          if (number !== startNumber.current) return
+          dictation.cancel()
+          fail(err)
+        })
         return
       } catch (err) {
         if (number !== startNumber.current) return
@@ -118,7 +127,7 @@ export function MicButton({ onReopenComposer }: { onReopenComposer?: () => void 
         // The app's own microphone needs no tap, so it can be tried again
         // without one: the first start may have lost a race with AirPods
         // changing profile, or a stalled engine.
-        if (attempt === 1 && nativeMicrophoneAvailable()) {
+        if (attempt === 1 && nativeMicrophoneAvailable() && !(err instanceof DictationRefusedError)) {
           window.api?.log(`[mic-button] start failed (${message}); trying once more`)
           recordMobileEvent('mic-button-retry', { error: message })
           setMic({ kind: 'retrying' })
@@ -193,7 +202,8 @@ export function MicButton({ onReopenComposer }: { onReopenComposer?: () => void 
         aria-label={label}
         // Not `disabled` while starting: a disabled button takes no press, so it
         // could not show one, and a tap then gives up on the start.
-        aria-disabled={mic.kind === 'sending'}
+        aria-disabled={mic.kind === 'sending' || (!dictationAvailable && mic.kind === 'idle')}
+        style={!dictationAvailable && mic.kind === 'idle' ? { opacity: 0.4 } : undefined}
         onClick={onTap}
       >
         {/* Waiting on what a press, or the hold, asked for: a spark round the rim. */}

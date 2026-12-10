@@ -4,7 +4,7 @@ import { installFakeBridge, type FakeBridge } from '@/testing/fake-bridge'
 import { useReceptionistStore } from '@/stores/receptionistStore'
 import { useControlTranscriptStore } from '@/stores/controlTranscriptStore'
 import { holdState, setHoldMicrophone } from './held-microphone'
-import { useDictationSession } from './dictation-session'
+import { DICTATION_UNAVAILABLE, useDictationAvailable, useDictationSession } from './dictation-session'
 import * as cues from './cues'
 import { MicButton } from './MicButton'
 import { HandsFreeButton } from './HandsFreeButton'
@@ -22,10 +22,25 @@ afterEach(() => {
   cleanup()
   setHoldMicrophone(false)
   useDictationSession.setState({ mic: { kind: 'idle' } })
+  useDictationAvailable.setState({ available: true })
   useHandsFree.setState({ phase: 'off', mini: null })
 })
 
 const mic = () => screen.getByRole('button', { name: /Talk to|Cut .* off|dictating/ })
+
+describe('dictation without Voice Operator', () => {
+  it('looks unavailable, and a tap says why at once without opening the microphone', () => {
+    const errorCue = vi.spyOn(cues, 'playCue')
+    bridge.emit.dictationAvailable(false)
+    render(<MicButton />)
+    act(() => useDictationAvailable.setState({ available: false }))
+    expect(mic().getAttribute('aria-disabled')).toBe('true')
+    fireEvent.click(mic())
+    expect(bridge.callsTo('dictation.start')).toHaveLength(0)
+    expect(screen.getByRole('alert').textContent).toBe(DICTATION_UNAVAILABLE)
+    expect(errorCue).toHaveBeenCalledWith('error')
+  })
+})
 
 describe('the hands-free button', () => {
   it('switches hands-free on with a tap, and off with the next, leaving the microphone a plain tap', () => {
@@ -66,7 +81,7 @@ describe('the microphone over Control’s transcript', () => {
     const finish = vi.fn(async () => 'what is Kevin doing?')
     const dictation = await import('./dictation')
     vi.spyOn(dictation.Dictation, 'begin').mockReturnValue({} as never)
-    vi.spyOn(dictation, 'whenHearing').mockResolvedValue({ finish, cancel: vi.fn() } as never)
+    vi.spyOn(dictation, 'whenHearing').mockResolvedValue({ finish, cancel: vi.fn(), refused: new Promise(() => {}) } as never)
     const { container } = render(<MicButton />)
     fireEvent.click(screen.getByRole('button', { name: /^Talk to Control/ }))
     await screen.findByRole('button', { name: 'Listening — tap to send' })
@@ -84,7 +99,7 @@ describe('the microphone and who holds Control', () => {
   async function speak(): Promise<void> {
     const dictation = await import('./dictation')
     vi.spyOn(dictation.Dictation, 'begin').mockReturnValue({} as never)
-    vi.spyOn(dictation, 'whenHearing').mockResolvedValue({ finish: vi.fn(async () => 'hello'), cancel: vi.fn() } as never)
+    vi.spyOn(dictation, 'whenHearing').mockResolvedValue({ finish: vi.fn(async () => 'hello'), cancel: vi.fn(), refused: new Promise(() => {}) } as never)
     render(<MicButton />)
     fireEvent.click(screen.getByRole('button', { name: /^Talk to Control/ }))
     fireEvent.click(await screen.findByRole('button', { name: 'Listening — tap to send' }))

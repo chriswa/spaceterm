@@ -79,6 +79,7 @@ export type ServerEventType =
   | 'agent-meta-availability' | 'server-error'
   | 'receptionist-status' | 'receptionist-holder' | 'camera-follow' | 'agent-names' | 'receptionist-notice'
   | 'receptionist-transcript-appended' | 'receptionist-unread' | 'receptionist-backlog' | 'receptionist-replaying' | 'receptionist-speaking'
+  | 'voice-operator-status'
   | 'hands-free-event' | 'hands-free-stream' | 'dictation-kept'
   | 'location-request' | 'device-volume-request'
   | 'block-alert' | 'block-alert-cleared'
@@ -311,6 +312,7 @@ export class ServerClient {
       case 'receptionist-notice':
       case 'receptionist-transcript-appended':
       case 'receptionist-unread':
+      case 'voice-operator-status':
       case 'receptionist-backlog':
       case 'receptionist-replaying':
       case 'receptionist-speaking':

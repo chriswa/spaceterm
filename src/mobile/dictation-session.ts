@@ -39,6 +39,36 @@ interface DictationSession {
 
 const message = (err: unknown) => err instanceof Error ? err.message : String(err)
 
+/** Said the moment a dictate button is pressed while Voice Operator is not running. */
+export const DICTATION_UNAVAILABLE = 'Voice Operator is not running on the Mac, so nothing can be dictated.'
+
+/**
+ * Whether dictation can work — Voice Operator running on the Mac — as the
+ * server says (`voice-operator-status`). The dictate buttons look unavailable
+ * while it is not, and a press says so at once instead of listening to words
+ * that cannot be transcribed (December 2026: two minutes of them).
+ */
+export const useDictationAvailable = create<{ available: boolean }>(() => ({ available: true }))
+let watchingAvailability = false
+
+/** Start following the server's word on it; once, from any dictate button. */
+export function watchDictationAvailability(): void {
+  if (watchingAvailability || typeof window === 'undefined' || !window.api?.dictation?.onAvailable) return
+  watchingAvailability = true
+  window.api.dictation.onAvailable((available) => useDictationAvailable.setState({ available }))
+}
+
+/**
+ * Before a dictation is begun: false, with the error tone and the reason, when
+ * it cannot work. `say` shows the reason where the caller shows errors.
+ */
+export function mayDictate(say: (reason: string) => void): boolean {
+  if (useDictationAvailable.getState().available) return true
+  say(DICTATION_UNAVAILABLE)
+  playCue('error')
+  return false
+}
+
 export const useDictationSession = create<DictationSession>((set, get) => ({
   mic: { kind: 'idle' },
   error: null,
@@ -54,6 +84,14 @@ export const useDictationSession = create<DictationSession>((set, get) => ({
       const dictation = await whenHearing(pending)
       set({ mic: { kind: 'listening', dictation } })
       nativeHaptic('tap')
+      // Refused after sound came (a slow answer): stopped now, not after the user has said it all.
+      void dictation.refused.then((err) => {
+        const mic = get().mic
+        if (mic.kind !== 'listening' || mic.dictation !== dictation) return
+        dictation.cancel()
+        set({ mic: { kind: 'idle' }, error: err.message })
+        playCue('error')
+      })
     } catch (err) {
       set({ mic: { kind: 'idle' }, error: message(err) })
       playCue('error')

@@ -1985,6 +1985,16 @@ export interface ReceptionistStatusMessage {
  * a muted device, or cut off while they were not there — and where the oldest
  * of them is in the record. Sent on connect and broadcast on every change.
  */
+/**
+ * Whether Voice Operator is running on the Mac: without it nothing can be
+ * dictated, so the dictate buttons say so before anyone talks. Sent on
+ * connect and broadcast on every change.
+ */
+export interface VoiceOperatorStatusMessage {
+  type: 'voice-operator-status'
+  running: boolean
+}
+
 export interface ReceptionistUnreadMessage {
   type: 'receptionist-unread'
   count: number
@@ -2783,6 +2793,7 @@ export type ServerMessage =
   | ReceptionistStatusMessage
   | ReceptionistHolderMessage
   | ReceptionistUnreadMessage
+  | VoiceOperatorStatusMessage
   | ReceptionistBacklogMessage
   | ReceptionistReplayingMessage
   | ReceptionistSpeakingMessage

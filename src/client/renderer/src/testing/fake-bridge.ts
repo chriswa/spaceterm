@@ -172,6 +172,9 @@ export class FakeBridge implements Api {
   private readonly serverError = new Set<(message: string) => void>()
   private readonly playSound = new Set<(sound: string) => void>()
   private readonly speechActive = new Set<(active: boolean) => void>()
+  private readonly dictationAvailable = new Set<(available: boolean) => void>()
+  /** Whether dictation is available (Voice Operator running): told to each new subscriber. */
+  private dictationIsAvailable = true
   private readonly savedViewports = new Set<(v: Record<string, CameraBounds>) => void>()
   private readonly rootCwd = new Set<(cwd: string | undefined) => void>()
   private readonly autoStampsEnabled = new Set<(enabled: boolean) => void>()
@@ -260,6 +263,10 @@ export class FakeBridge implements Api {
     serverError: (message: string): void => { for (const fn of this.serverError) fn(message) },
     playSound: (sound: string): void => { for (const fn of this.playSound) fn(sound) },
     speechActive: (active: boolean): void => { for (const fn of this.speechActive) fn(active) },
+    dictationAvailable: (available: boolean): void => {
+      this.dictationIsAvailable = available
+      for (const fn of this.dictationAvailable) fn(available)
+    },
     savedViewports: (viewports: Record<string, CameraBounds>): void => {
       for (const fn of this.savedViewports) fn(viewports)
     },
@@ -479,7 +486,11 @@ export class FakeBridge implements Api {
     finish: (id) => this.reply('dictation.finish', '', id),
     cancel: (id) => this.record('dictation.cancel', id),
     isConnected: () => true,
-    onConnect: () => () => undefined
+    onConnect: () => () => undefined,
+    onAvailable: (cb) => {
+      cb(this.dictationIsAvailable)
+      return subscribe(this.dictationAvailable, cb)
+    }
   }
 
   readonly handsFree: HandsFreeApi = {

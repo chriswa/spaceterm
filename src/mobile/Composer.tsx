@@ -6,7 +6,7 @@ import { insertDictation } from './pcm'
 import { promptStore } from './prompt-store'
 import { rememberComposeMic } from './compose-mic-memory'
 import { primeCues } from './cues'
-import { useDictationSession } from './dictation-session'
+import { mayDictate, useDictationAvailable, useDictationSession, watchDictationAvailability } from './dictation-session'
 import { deleteWordBefore } from './text-edit'
 import { TerminalGesture } from './terminal-gesture'
 import { handTouchToCanvas } from '@/hooks/useTouchCamera'
@@ -46,6 +46,8 @@ export function Composer({ nodeId, onClose, onExitToCanvas }: {
   const [history, setHistory] = useState(() => store.history())
   const mic = useDictationSession((s) => s.mic)
   const micError = useDictationSession((s) => s.error)
+  useEffect(() => watchDictationAvailability(), [])
+  const dictationAvailable = useDictationAvailable((s) => s.available)
   const [localError, setError] = useState<string | null>(null)
   const error = localError ?? micError
   const [shipping, setShipping] = useState(false)
@@ -120,6 +122,7 @@ export function Composer({ nodeId, onClose, onExitToCanvas }: {
   const toggleMic = () => {
     if (mic.kind === 'idle') {
       setError(null)
+      if (!mayDictate(setError)) return
       rememberCursor()
       primeCues()
       void useDictationSession.getState().start(Dictation.begin(window.api.dictation))
@@ -268,6 +271,9 @@ export function Composer({ nodeId, onClose, onExitToCanvas }: {
         </button>
         <button
           className={`mobile-btn mobile-btn--mic${mic.kind === 'listening' ? ' mobile-btn--recording' : ''}`}
+          // Not `disabled`: a press still says why it cannot dictate.
+          aria-disabled={!dictationAvailable && mic.kind === 'idle'}
+          style={!dictationAvailable && mic.kind === 'idle' ? { opacity: 0.4 } : undefined}
           onMouseDown={keepFocus}
           onClick={toggleMic}
           disabled={mic.kind === 'starting' || mic.kind === 'transcribing'}
